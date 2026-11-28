@@ -995,10 +995,22 @@ class PageTest(unittest.TestCase):
                          offered())
         self.assertTrue(self.browser.find_element(By.ID, "vs-stale").is_displayed())
         self.click('#vs-vdw input[data-site="v2cl1"]')
+        # With a program that can do it, a site uses the parameters of an
+        # atom type: the choice is only open while the site is ticked
+        share = self.browser.find_elements(By.CSS_SELECTOR, '#vs-vdw select[data-share="v2i1"]')
+        if share:
+            self.assertFalse(share[0].is_enabled())
+            self.click('#vs-vdw input[data-site="v2i1"]')
+            self.assertTrue(share[0].is_enabled())
+            self.assertEqual(["", "hc", "c3", "o1", "cl"],
+                             [o.get_attribute("value") for o in Select(share[0]).options])
+            Select(share[0]).select_by_value("cl")
         self.shot("11b-ff-predefined-sites")
         self.click('#fftabs button[data-tab="gen"]')
         self.assertIn("1 predefined set", self.text("#g-ownsites"))
         self.assertIn("Virtual sites: v2cl1", self.text("#g-vdwsites"))
+        if share:
+            self.assertIn("v2i1 (as cl)", self.text("#g-vdwsites"))
         self.shot("11-ff-choices")
         self.click("#run-gen")
         self.wait(lambda b: b.find_element(By.ID, "gen-pill").text == "Done")
@@ -1124,6 +1136,10 @@ class PageTest(unittest.TestCase):
         self.assertEqual(("Bounded", "Bounded", "Fixed"),
                          tuple(made_rows[name]["VANDERWAALS:epsilon:mut"]
                                for name in ("v2cl1", "v2f1", "v2br1")))
+        if share:
+            # It has the Van der Waals parameters of chlorine, none of its own
+            self.assertEqual(("cl", ""), (made_rows["v2i1"]["vdwtype"],
+                                          made_rows["v2i1"]["VANDERWAALS:epsilon:mut"]))
         self.click('#fftabs button[data-tab="edit"]')
         self.show_parameters("@particles", "no such type")
         self.assertIn("No type", self.text("#p-empty"))

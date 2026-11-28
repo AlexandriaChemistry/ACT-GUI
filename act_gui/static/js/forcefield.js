@@ -21,7 +21,7 @@
  */
 import { $, $$, addLibrary, alertBox, call, el, libraryChoice, num, pill, runTask, saveFile, seg, session, showOnly, tabs, toast, upload } from "./common.js";
 import { compareWith, startDiff } from "./ffdiff.js";
-import { chosenVdwSites, chosenVsites, redrawVsites, refreshVsites, startVsites, vsiteSummary } from "./vsites.js";
+import { chosenVdwShared, chosenVdwSites, chosenVsites, redrawVsites, refreshVsites, startVsites, vsiteSummary } from "./vsites.js";
 import { css, markPoint, plot, resetZoom, zoomPlot } from "./plot.js";
 
 /** What the workspace knows. */
@@ -359,7 +359,7 @@ function generatorChoices() {
     atomtypes: [...state.types].filter(([, c]) => c.on).map(([name, c]) => ({ name, shell: c.shell, vsite: c.vsite })),
     vdw: { potential: $("#g-vdw").value, nexcl: numberOf("g-nexcl"),
            particles: { heavy: $("#g-vdw-heavy").checked, hydrogen: $("#g-vdw-h").checked, shell: $("#g-vdw-shell").checked },
-           sites: chosenVdwSites() },
+           sites: chosenVdwSites(), shared: chosenVdwShared() },
     charge: { model: state.qmodel, epsilonr: numberOf("g-epsr"), maxrow: numberOf("g-row"), symmetric: $("#g-qsymm").checked },
     bonds: $("#g-bonds").value, angles: $("#g-angles").value, dihedrals: $("#g-dihedrals").value,
     induction: { potential: $("#g-ic").value, particles: { atom: $("#g-ic-atom").checked, shell: $("#g-ic-shell").checked } },
@@ -407,7 +407,7 @@ function generated(job) {
  * force field of the workspace was made with it.
  * @returns {string} The sites and those with Van der Waals parameters.
  */
-const sitesChosen = () => JSON.stringify([chosenVsites(), chosenVdwSites()]);
+const sitesChosen = () => JSON.stringify([chosenVsites(), chosenVdwSites(), chosenVdwShared()]);
 
 /** Show what is chosen for the virtual sites, and whether the force field has it. */
 function sitesChanged() {
@@ -1383,7 +1383,8 @@ export async function startForceFields(told) {
   $("#k-action").onchange = shellAction;
   try {
     state.gen = await (await call("/generator")).json();
-    startVsites(state.gen, () => [...state.types].filter(([, choice]) => choice.on && choice.vsite).map(([name]) => name), sitesChanged);
+    startVsites(state.gen, () => [...state.types].filter(([, choice]) => choice.on && choice.vsite).map(([name]) => name), sitesChanged,
+                () => [...state.types].filter(([, choice]) => choice.on).map(([name]) => name));
     // What is chosen at the start is what a force field that was not made here has
     state.genSites = sitesChosen();
     generatorForm();

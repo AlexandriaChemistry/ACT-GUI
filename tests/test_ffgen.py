@@ -423,6 +423,73 @@ class GeneratorTest(unittest.TestCase):
         self.assertEqual({"Bounded"}, {rows[name]["VANDERWAALS:sigma:mut"]
                                        for name in ("v2f1", "v2cl1", "v2br1", "v2i1")})
 
+    def test_virtual_sites_that_share_van_der_waals(self):
+        """!
+        @brief A virtual site can use the Van der Waals parameters of a
+        chosen atom type: it then has the vdwtype of that atom type and no
+        parameters of its own. A site that is not there, an atom type that
+        was not chosen, or a site that has both, is refused.
+        """
+        types = [{"name": "cl"}, {"name": "f"}, {"name": "c3"}]
+        chosen = self.choices(atomtypes=types,
+                              vdw={"sites": ["v2br1"], "shared": {"v2cl1": "cl", "v2f1": "c3"}},
+                              vsites={"files": ["vsite2_halogen_sigma_holes"]})
+        self.assertEqual({"v2cl1": "cl", "v2f1": "c3"}, chosen.vdw_shared)
+        rows = table_of(ffgen.build(chosen, self.types).atomtypes)
+        self.assertEqual(("cl", "c3"), (rows["v2cl1"]["vdwtype"], rows["v2f1"]["vdwtype"]))
+        for name in ("v2cl1", "v2f1"):
+            self.assertEqual("", rows[name]["VANDERWAALS:sigma:mut"], name)
+            self.assertEqual("", rows[name]["VANDERWAALS:epsilon:min"], name)
+        # The others have their own, trained or not
+        self.assertEqual(("v2br1", "Bounded"), (rows["v2br1"]["vdwtype"],
+                                                rows["v2br1"]["VANDERWAALS:sigma:mut"]))
+        self.assertEqual(("v2i1", "Fixed"), (rows["v2i1"]["vdwtype"],
+                                             rows["v2i1"]["VANDERWAALS:sigma:mut"]))
+        self.assertNotEqual("", rows["cl"]["VANDERWAALS:sigma:min"])
+        # Without the sites the request is refused when it is built
+        chosen = self.choices(atomtypes=types, vdw={"shared": {"v2cl1": "cl"}})
+        with self.assertRaises(ffgen.GeneratorError) as caught:
+            ffgen.build(chosen, self.types)
+        self.assertIn("v2cl1", str(caught.exception))
+        for wrong in ({"v2cl1": "br"}, {"v2cl1": 3}, {"cl": "cl"}, {"v2cl1|x": "cl"}, ["v2cl1"],
+                      "v2cl1"):
+            with self.assertRaises(ffgen.GeneratorError, msg=str(wrong)):
+                self.choices(atomtypes=types, vdw={"shared": wrong})
+        with self.assertRaises(ffgen.GeneratorError):
+            self.choices(atomtypes=types, vdw={"sites": ["v2cl1"], "shared": {"v2cl1": "cl"}})
+
+    def test_predefined_sites_are_described(self):
+        """!
+        @brief The particle type of a predefined site has the description of
+        its file, a site of the user has none.
+        """
+        chosen = self.choices(
+            atomtypes=[{"name": "ow"}, {"name": "hw"}, {"name": "cl"}],
+            vsites={"files": ["vsite2_halogen_sigma_holes", "vsite3_water_bisector"],
+                    "sites": [{"type": "vx2", "interaction": "VSITE2", "atoms": ["ow_b", "hw_b"],
+                               "parameters": {"vs2a": {"min": -0.5, "max": 0.5}}}]})
+        rows = table_of(ffgen.build(chosen, self.types).atomtypes)
+        halogens = ffgen.describe_vsites("vsite2_halogen_sigma_holes")
+        self.assertTrue(halogens)
+        self.assertEqual(halogens, rows["v2cl1"]["comment"])
+        self.assertEqual(ffgen.describe_vsites("vsite3_water_bisector"), rows["v3bw"]["comment"])
+        self.assertEqual("", rows["vx2"]["comment"])
+        self.assertEqual(self.types["cl"].comment, rows["cl"]["comment"])
+
+    def test_sharing_only_if_the_program_can(self):
+        """!
+        @brief Sites can share the Van der Waals parameters of an atom type
+        only with a gen_ff that tells about the column vdwtype, or if the
+        program is not known.
+        """
+        self.assertTrue(ffgen.describe(self.types)["vdw"]["shared"])
+        older = SimpleNamespace(help="gen_ff generates a new force field", options={},
+                                has_option=lambda name: False)
+        self.assertFalse(ffgen.describe(self.types, older)["vdw"]["shared"])
+        newer = SimpleNamespace(help="... unless the column vdwtype names another particle type",
+                                options={}, has_option=lambda name: False)
+        self.assertTrue(ffgen.describe(self.types, newer)["vdw"]["shared"])
+
     def test_charge_of_virtual_sites(self):
         """!
         @brief The bounds of the charge of the virtual sites can be chosen;

@@ -181,7 +181,10 @@ there or opened from a file:
   unless you give others, and starts in the middle. Of the sites that are
   chosen you tick those that take part in the Van der Waals interactions:
   they get parameters of their own that are trained, the others have none.
-  The second charges of the atoms can be ticked too, and are then particles
+  With an alexandria that can do it, a ticked site can instead use the
+  parameters of one of the atom types of the force field ("as cl"), and then
+  has none of its own. The particle type of a predefined site gets the
+  description of its set in the force field. The second charges of the atoms can be ticked too, and are then particles
   of their own. Since a force field has to be generated again to get new
   sites, the tab has a button for that, which uses the choices of
   *Generate*; if the geometries were extracted before, it extracts them
