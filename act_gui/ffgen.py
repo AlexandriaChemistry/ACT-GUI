@@ -360,6 +360,9 @@ class Choices:
     ## not all have them: those of the sites, and v1 plus the atom type for
     ## the second charge of an atom type
     vdw_sites: Tuple[str, ...] = ()
+    ## The particle types of virtual sites that use the Van der Waals
+    ## parameters of an atom type instead of their own, with that atom type
+    vdw_shared: Mapping[str, str] = field(default_factory=dict)
     ## The same for shells
     vdw_shell: bool = False
     ## The number of bonds within which there are no nonbonded interactions
@@ -578,6 +581,35 @@ def _vdw_sites(given: Any) -> Tuple[str, ...]:
     return tuple(given)
 
 
+def _vdw_shared(given: Any, sites: Tuple[str, ...], types: List[TypeChoice]) -> Dict[str, str]:
+    """!
+    @brief Check the virtual sites that use the Van der Waals parameters of
+    an atom type.
+    @param given What the request gave: an object with the name of the
+    particle type of a site and the name of the atom type.
+    @param sites The virtual sites with parameters of their own.
+    @param types The atom types that were chosen.
+    @return The names. Whether the force field has these virtual sites is
+    checked by build.
+    @throws GeneratorError if a name is not that of a virtual site or of a
+    chosen atom type, or a site also has parameters of its own.
+    """
+    shared = _object(given, "The virtual sites with the Van der Waals parameters of an atom type")
+    if len(shared) > MAX_VDW_SITES:
+        raise GeneratorError("At most %d virtual sites can be named" % MAX_VDW_SITES)
+    chosen = {t.name for t in types}
+    for name, atom in shared.items():
+        if not _VDW_SITE.fullmatch(name):
+            raise GeneratorError("'%s' is not the name of a virtual site" % (name,))
+        if name in sites:
+            raise GeneratorError("The virtual site %s cannot have Van der Waals parameters of its "
+                                 "own and those of an atom type" % name)
+        if not isinstance(atom, str) or atom not in chosen:
+            raise GeneratorError("The virtual site %s is to use the Van der Waals parameters of "
+                                 "'%s', which is not a chosen atom type" % (name, atom))
+    return dict(shared)
+
+
 def _vsite_charge(given: Any) -> Tuple[float, float]:
     """!
     @brief Check the bounds of the charge of the virtual sites.
@@ -652,7 +684,8 @@ def parse_choices(request: Any, atom_types: Mapping[str, AtomType]) -> Choices:
     @brief Check what the browser sent and fill in what it left out.
     @param request    The object "generator" of a request: atomtypes (a
     list of objects with name, vsite and shell), vdw (potential, particles,
-    sites, the virtual sites with parameters that are trained, and nexcl),
+    sites, the virtual sites with parameters that are trained, shared, the
+    virtual sites with the parameters of an atom type, and nexcl),
     charge (model, epsilonr, maxrow, symmetric), bonds, angles, dihedrals,
     induction (potential, particles), vsites (files, exchange, charge with
     the min and max of the charge of a site, and sites, the virtual sites of
@@ -741,6 +774,7 @@ def parse_choices(request: Any, atom_types: Mapping[str, AtomType]) -> Choices:
         vdw_heavy=_flag(vdw_on.get("heavy"), True, "heavy"),
         vdw_vsite=_flag(vdw_on.get("vsite"), False, "vsite"),
         vdw_sites=_vdw_sites(vdw.get("sites")),
+        vdw_shared=_vdw_shared(vdw.get("shared"), _vdw_sites(vdw.get("sites")), types),
         vdw_shell=_flag(vdw_on.get("shell"), False, "shell"),
         nexcl=int(_number(vdw.get("nexcl"), 2, NEXCL_RANGE, "The number of excluded bonds",
                           whole=True)),
@@ -937,25 +971,36 @@ def build(choices: Choices, atom_types: Mapping[str, AtomType],
     # The virtual sites, and the particle types they need
     sites: List[Dict[str, Any]] = []
     site_types: Dict[str, bool] = {}
+    # What the file of predefined sites says about them
+    site_comments: Dict[str, str] = {}
     for name in choices.vsite_files:
+        description = describe_vsites(name)
         for site in read_vsites(name):
             sites.append(site)
             site_types[site["type"]] = choices.exchange and VSITE_FILES[name][1]
+            if description:
+                site_comments.setdefault(site["type"], description)
     for site in list(choices.sites) + list(extra_vsites or []):
         sites.append(dict(site))
         site_types.setdefault(site["type"], False)
     correction = any(site_types.values())
     for name, exchange in site_types.items():
+        # A site that shares the Van der Waals parameters of an atom type
+        # has none of its own
+        vdwtype = choices.vdw_shared.get(name, name)
         table.add(name, {"element": "VS", "mass": 0, "bondtype": name, "poltype": "",
-                         "acmtype": "", "vdwtype": name, "atomicnumber": 0,
+                         "acmtype": "", "vdwtype": vdwtype, "atomicnumber": 0,
                          "zetatype": name + "_z", "radius": 0, "row": 1})
+        if name in site_comments:
+            table.rows[name]["comment"] = site_comments[name]
         table.parameter(name, "", "q", choices.vsite_charge[0], choices.vsite_charge[1],
                         BOUNDED, "e", False)
         if point:
             table.parameter(name, COULOMB, "zeta", 0, 0, FIXED, "1/nm")
         else:
             table.parameter(name, COULOMB, "zeta", 4, 20, BOUNDED, "1/nm")
-        _vdw(table, choices, name, "VS", VSITE)
+        if vdwtype == name:
+            _vdw(table, choices, name, "VS", VSITE)
         _vdw_correction(table, name, correction, exchange)
 
     # The atom types, each with its shell and its virtual site if it has them
@@ -1041,6 +1086,10 @@ def build(choices: Choices, atom_types: Mapping[str, AtomType],
         if name not in site_types and name not in second_charges:
             raise GeneratorError("The virtual site %s is to get Van der Waals parameters, but "
                                  "the force field has no such site" % name)
+    for name in choices.vdw_shared:
+        if name not in site_types:
+            raise GeneratorError("The virtual site %s is to use the Van der Waals parameters of "
+                                 "an atom type, but the force field has no such site" % name)
 
     # The parameters that the user fixed, of the types that are there
     for entry in choices.fixed:
@@ -1104,6 +1153,18 @@ def offered(functions: Tuple[str, ...], gen_ff: Optional[Any], option: str) -> L
     return known or list(functions)
 
 
+def shares_vdw(gen_ff: Optional[Any]) -> bool:
+    """!
+    @brief Whether gen_ff can give a particle type the Van der Waals
+    parameters of another one, with the column vdwtype of the table. An
+    older alexandria ignores that column.
+    @param gen_ff The description of the command gen_ff from
+    act.program_info(), None if it is not known.
+    @return True if the program tells about the column, or is not known.
+    """
+    return gen_ff is None or "vdwtype" in (getattr(gen_ff, "help", "") or "")
+
+
 def describe(atom_types: Mapping[str, AtomType], gen_ff: Optional[Any] = None) -> Dict[str, Any]:
     """!
     @brief What the browser needs to show the choices.
@@ -1128,7 +1189,7 @@ def describe(atom_types: Mapping[str, AtomType], gen_ff: Optional[Any] = None) -
                        "charge": t.charge, "default": t.default, "vsite": t.vsite,
                        "shell": t.shell, "comment": t.comment} for t in atom_types.values()],
         "vdw": {"default": DEFAULT_VDW, "potentials": potentials(VDW_POTENTIALS),
-                "nexcl": list(NEXCL_RANGE)},
+                "nexcl": list(NEXCL_RANGE), "shared": shares_vdw(gen_ff)},
         "charge": {"default": DEFAULT_CHARGE_MODEL,
                    "models": [{"name": name, "comment": comment}
                               for name, comment in CHARGE_MODELS.items()],

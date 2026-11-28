@@ -288,6 +288,7 @@ table.data tr.off td:first-child { color: var(--ink); }
 table.data td.order { color: var(--accent); font-weight: 600; }
 
 select.small { height: 28px; padding: 2px 6px; font: 13px var(--mono); }
+.vdwsite { display: inline-flex; gap: 4px; align-items: center; }
 
 /* ---------- the cluster ---------- */
 input.wide { width: 100%; }

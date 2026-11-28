@@ -45,6 +45,9 @@ const state = {
   vdw: new Set(),   // the site types with Van der Waals parameters
   vdwSecond: false, // whether the second charges of the atoms have them too
   secondCharges: () => [],  // gives the atom types that have a second charge
+  shared: new Map(),        // the site types with the Van der Waals parameters of an atom type, with that type
+  canShare: false,          // whether the program can give a site the parameters of an atom type
+  chosenTypes: () => [],    // gives the atom types that the new force field has
 };
 
 /** The viewer, made when it is first needed. */
@@ -398,12 +401,23 @@ function setsChosen() {
 /** Offer the sites that can have Van der Waals parameters, and keep what was chosen of them. */
 function vdwList() {
   const host = $("#vs-vdw"), types = siteTypes(), second = state.secondCharges();
+  const atoms = state.canShare ? state.chosenTypes() : [];
   for (const name of [...state.vdw]) if (!types.includes(name)) state.vdw.delete(name);
+  // A site keeps the atom type it shares with only while both are there
+  for (const [name, atom] of [...state.shared]) if (!types.includes(name) || !atoms.includes(atom)) state.shared.delete(name);
   if (!second.length) state.vdwSecond = false;
   host.textContent = "";
   for (const name of types) {
-    host.append(el("label", { class: "check" }, el("input", { type: "checkbox", data: { site: name }, checked: state.vdw.has(name) }),
-                   el("span", { class: "mono" }, " " + name)));
+    const label = el("label", { class: "check" }, el("input", { type: "checkbox", data: { site: name }, checked: state.vdw.has(name) }),
+                     el("span", { class: "mono" }, " " + name));
+    if (!atoms.length) { host.append(label); continue; }
+    // Parameters of its own, or those of one of the atom types
+    const from = el("select", { class: "small", data: { share: name }, disabled: !state.vdw.has(name),
+                                title: `Whether ${name} has Van der Waals parameters of its own or uses those of an atom type` },
+                    el("option", { value: "" }, "own"),
+                    ...atoms.map(atom => el("option", { value: atom }, "as " + atom)));
+    from.value = state.shared.get(name) || "";
+    host.append(el("span", { class: "vdwsite" }, label, " ", from));
   }
   if (second.length) {
     host.append(el("label", { class: "check", title: "The second charge of an atom type is then a particle of its own: " + second.map(name => "v1" + name).join(", ") },
@@ -413,7 +427,9 @@ function vdwList() {
   const any = types.length + second.length > 0;
   $("#vs-vdwall").hidden = types.length + (second.length ? 1 : 0) < 2;
   $("#vs-vdwnote").textContent = any
-    ? "Tick the sites that take part in the Van der Waals interactions, with parameters of their own that are trained. The others have none."
+    ? (atoms.length
+       ? "Tick the sites that take part in the Van der Waals interactions, with parameters of their own that are trained, or with those of an atom type of the force field. The others have none."
+       : "Tick the sites that take part in the Van der Waals interactions, with parameters of their own that are trained. The others have none.")
     : "No sites yet. Choose predefined sites or add your own, and tick here which of them take part in the Van der Waals interactions.";
 }
 
@@ -561,8 +577,18 @@ export const chosenVsites = () => ({ files: chosenSets().map(set => set.name), e
  * charge of an atom type is v1 and the name of the atom type.
  */
 export function chosenVdwSites() {
-  const types = siteTypes().filter(name => state.vdw.has(name));
+  const types = siteTypes().filter(name => state.vdw.has(name) && !state.shared.has(name));
   return state.vdwSecond ? [...types, ...state.secondCharges().map(name => "v1" + name)] : types;
+}
+
+/**
+ * The virtual sites with the Van der Waals parameters of an atom type.
+ * @returns {object} For the name of the particle type of a site the name of the atom type.
+ */
+export function chosenVdwShared() {
+  const shared = {};
+  for (const name of siteTypes()) if (state.vdw.has(name) && state.shared.has(name)) shared[name] = state.shared.get(name);
+  return shared;
 }
 
 /**
@@ -570,7 +596,8 @@ export function chosenVdwSites() {
  * @returns {object} The sites (sets and own) and those with Van der Waals parameters.
  */
 export function vsiteSummary() {
-  const sets = chosenSets().length, own = state.sites.length, vdw = chosenVdwSites();
+  const sets = chosenSets().length, own = state.sites.length;
+  const vdw = [...chosenVdwSites(), ...Object.entries(chosenVdwShared()).map(([name, atom]) => `${name} (as ${atom})`)];
   const parts = [];
   if (sets) parts.push(`${sets} predefined ${sets === 1 ? "set" : "sets"}`);
   if (own) parts.push(`${own} of your own`);
@@ -595,13 +622,17 @@ export function redrawVsites() {
  * the kinds of sites, the atom types, the predefined sites and the charge of a site.
  * @param {function} secondCharges Gives the names of the atom types that have a second charge.
  * @param {function} onChange      Called when what is chosen for the new force field changes.
+ * @param {function} chosenTypes   Gives the names of the atom types of the new force field,
+ * of which a site can use the Van der Waals parameters.
  */
-export function startVsites(gen, secondCharges = null, onChange = null) {
+export function startVsites(gen, secondCharges = null, onChange = null, chosenTypes = null) {
   state.kinds = gen.site_kinds || [];
   state.atomtypes = gen.atomtypes || [];
   state.common = gen.vsites || [];
   state.charge = gen.vsite_charge || { min: -4, max: 4, limits: [-10, 10] };
   if (secondCharges) state.secondCharges = secondCharges;
+  if (chosenTypes) state.chosenTypes = chosenTypes;
+  state.canShare = Boolean(gen.vdw && gen.vdw.shared);
   state.onChange = onChange;
   setList();
   $("#vs-files").addEventListener("change", e => {
@@ -621,7 +652,12 @@ export function startVsites(gen, secondCharges = null, onChange = null) {
   $("#vs-vdw").addEventListener("change", e => {
     const box = e.target;
     if (box.dataset.second) state.vdwSecond = box.checked;
-    else if (box.dataset.site) { if (box.checked) state.vdw.add(box.dataset.site); else state.vdw.delete(box.dataset.site); }
+    else if (box.dataset.share) { if (box.value) state.shared.set(box.dataset.share, box.value); else state.shared.delete(box.dataset.share); }
+    else if (box.dataset.site) {
+      if (box.checked) state.vdw.add(box.dataset.site); else state.vdw.delete(box.dataset.site);
+      const from = $("#vs-vdw").querySelector(`select[data-share="${CSS.escape(box.dataset.site)}"]`);
+      if (from) from.disabled = !box.checked;
+    }
     changed();
   });
   const allVdw = on => {
