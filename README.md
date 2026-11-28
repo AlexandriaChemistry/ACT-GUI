@@ -133,7 +133,7 @@ there or opened from a file:
   and dihedrals that your `alexandria` has are offered: `CROSS_BOND_ANGLES`,
   the cross terms between the two bonds and the angle with a harmonic
   potential on the distance between the outer atoms, as in flexible TIP4P
-  water, needs a program that is newer than version 1.95. Under *Shells* the force constant of
+  water, needs ACT 1.96 or newer. Under *Shells* the force constant of
   the spring between shell and core can be fixed (`gen_ff -fixkshell`),
   such that training changes only the charge of the shell or its
   polarizability and the other one follows; its value is given or comes
@@ -410,7 +410,7 @@ The package is made with the recipe in `conda/` by the workflow
 `v<version>` (the version of `act_gui/__init__.py`, which the recipe has
 as well) uploads it with the label `main`. Its test starts the server and
 computes the charges of water with the `alexandria` of the environment.
-The package needs `alexandria-python` 1.95b or newer on the channel; as
+The package needs `alexandria-python` 1.96 or newer on the channel; as
 long as there is none, the workflow builds it without the test and does
 not upload it. To build it yourself:
 
@@ -421,7 +421,7 @@ not upload it. To build it yourself:
 
 Without conda:
 
-- ACT with the Python package `act` (ACT 1.95b or newer) and
+- ACT with the Python package `act` (ACT 1.96 or newer) and
   the `alexandria` program in the `PATH`, or its path in the environment
   variable `ACT_ALEXANDRIA`;
 - Python 3.10 or newer with `fastapi`, `uvicorn` and `plotxvg`, which

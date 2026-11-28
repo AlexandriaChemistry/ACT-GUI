@@ -5,7 +5,7 @@ name: Conda package
 # the label main, a run by hand with the label that is given, dev by
 # default. The upload needs the repository secret ANACONDA_API_TOKEN.
 #
-# The package needs alexandria-python 1.95b or newer from the channel. As
+# The package needs alexandria-python 1.96 or newer from the channel. As
 # long as the channel has none, the package is built without its test,
 # with a warning, and is not uploaded.
 on:
@@ -65,11 +65,11 @@ jobs:
         shell: bash -el {0}
         run: |
           if conda search --override-channels --channel alexandriachemistry \
-                          "alexandria-python>=1.95b" > /dev/null 2>&1; then
+                          "alexandria-python>=1.96" > /dev/null 2>&1; then
             echo "test=yes" >> "${GITHUB_OUTPUT}"
           else
             echo "test=no" >> "${GITHUB_OUTPUT}"
-            echo "::warning::The channel alexandriachemistry has no alexandria-python 1.95b or newer: the package is built without its test and is not uploaded"
+            echo "::warning::The channel alexandriachemistry has no alexandria-python 1.96 or newer: the package is built without its test and is not uploaded"
           fi
       - name: Build and test
         shell: bash -el {0}
