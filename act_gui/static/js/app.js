@@ -685,6 +685,11 @@ function simResults(result) {
       if (free["Quantum effects"]) text += `, the quantum effects by ${plusMinus(free["Quantum effects"], 3)} kJ/mol (harmonic oscillators: ${free["Quantum effects"].Harmonic.toFixed(3)})`;
       text += ".";
     }
+    // Newer versions of alexandria give these from the simulation as well
+    if (tc["Zero point energy"] && typeof tc["Zero point energy"].Average === "number")
+      text += " The zero point energy and the enthalpy of formation of the simulation are the harmonic ones plus what its internal energy differs from the harmonic one. The zero point energy is exact if the vibrations are in their ground state and the rotation is classical.";
+    if (tc["Enthalpy of formation"])
+      text += " The enthalpy of formation is from the experimental enthalpies of the atoms and elements (NIST-JANAF). It is meaningful only for a force field with an energy of zero for the separated atoms, such as one with bond energies trained on atomization energies.";
     $("#sim-thermo-note").textContent = text;
   }
 }
