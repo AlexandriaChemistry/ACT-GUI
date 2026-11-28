@@ -405,6 +405,15 @@ plotXVG and the force fields of the package `forcefields`.
     conda install -c alexandriachemistry -c conda-forge act-gui
     act-gui
 
+To update an installation, including `alexandria` and the other packages
+it needs, use `conda update`:
+
+    conda update -c alexandriachemistry -c conda-forge act-gui
+
+Running `conda install act-gui` again does not do that. conda then keeps
+the packages that are installed, and takes the newest `act-gui` that works
+with them, which may be the one you have.
+
 The package is made with the recipe in `conda/` by the workflow
 `.github/workflows/conda.yml`: pull requests build and test it, a tag
 `v<version>` (the version of `act_gui/__init__.py`, which the recipe has
