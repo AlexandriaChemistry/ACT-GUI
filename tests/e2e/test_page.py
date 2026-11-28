@@ -595,6 +595,13 @@ class PageTest(unittest.TestCase):
         self.assertIn("what harmonic oscillators lack with 8 beads", note)
         self.assertIn("thermodynamic integration", note)
         self.assertIn("quantum effects", note)
+        # A newer alexandria gives the zero point energy of the simulation
+        # and the enthalpy of formation
+        if "Enthalpy of formation" in table:
+            self.assertIn("enthalpy of formation of the simulation", note)
+            self.assertIn("separated atoms", note)
+            row = [line for line in table.splitlines() if line.startswith("Zero point energy")][0]
+            self.assertIn("±", row)
         self.assertFalse(shown("sim-hist-box"))
         # The spread of the beads can be plotted, a distance not
         self.assertTrue(shown("e-spread"))

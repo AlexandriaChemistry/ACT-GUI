@@ -232,7 +232,20 @@ class RealProgramTest(unittest.TestCase):
             self.assertIn("Harmonic", thermo[name])
             self.assertIn("Average", thermo[name])
             self.assertIn("Unit", thermo[name])
-        self.assertNotIn("Average", thermo["Zero point energy"])
+        # A newer alexandria gives the zero point energy of the simulation
+        # with beads and the enthalpy of formation, an older one neither
+        if "Enthalpy of formation" in thermo:
+            self.assertIn("Average", thermo["Zero point energy"])
+            for name in ("Zero point energy", "Enthalpy of formation"):
+                self.assertIn("Harmonic", thermo[name])
+                self.assertIn("Standard error", thermo[name])
+                self.assertEqual("kJ/mol", thermo[name]["Unit"])
+            # Both differ from the harmonic ones as much as the internal energy
+            extra = thermo["Internal energy"]["Average"] - thermo["Internal energy"]["Harmonic"]
+            for name in ("Zero point energy", "Enthalpy of formation"):
+                self.assertAlmostEqual(thermo[name]["Harmonic"] + extra, thermo[name]["Average"], places=3)
+        else:
+            self.assertNotIn("Average", thermo["Zero point energy"])
         self.assertIn("Bead correction", thermo)
         self.assertIn("Quantum effects", thermo["Free energy"])
         entropy = [p["entropy"] for p in job["progress"] if "entropy" in p]
