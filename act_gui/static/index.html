@@ -85,6 +85,10 @@
 
         <div class="body panel" id="tab-minimize" hidden>
           <div class="row"><button class="btn primary" id="run-min" type="button" disabled>Minimize energy</button>
+            <div class="field" id="min-constrain-box" hidden><select id="min-constrain" aria-label="Constraints"
+              title="Constrained bond lengths and angles get the reference values of the force field. An angle is constrained through the distance between its outer atoms.">
+              <option value="no">No constraints</option><option value="bonds">Constrain bond lengths</option>
+              <option value="angles">Constrain bond lengths and angles</option></select></div>
             <label class="check"><input type="checkbox" id="ghost" checked> Show original structure</label>
             <span class="spacer"></span><span class="pill" id="min-pill" hidden></span></div>
           <div class="stats">

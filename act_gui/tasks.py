@@ -172,7 +172,8 @@ TASKS: Dict[str, Task] = {task.name: task for task in (
          downloads=("c",), runner="particles"),
     Task(name="minimize", command="minimize",
          title="Energy minimization",
-         options=_CHARGE_OPTIONS + ("minalg", "maxiter", "toler"),
+         # With the bond lengths, or the bond lengths and angles, constrained
+         options=_CHARGE_OPTIONS + ("minalg", "maxiter", "toler", "constrain"),
          fixed={"json": True},
          outputs={"c": "minimized.pdb"},
          downloads=("c", "g")),

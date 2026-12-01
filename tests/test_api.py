@@ -50,7 +50,8 @@ def fake_program_info():
               option("minalg", "enum", "LBFGS", ("LBFGS", "Newton", "Steep")),
               option("toler", "real", 1e-6)]
     known = {
-        "minimize": list(common), "nma": common + [option("linewidth", "real", 24)],
+        "minimize": common + [option("constrain", "enum", "no", ("no", "bonds", "angles"))],
+        "nma": common + [option("linewidth", "real", 24)],
         "gentop": [option("qalg", "string")],
         "simulate": [option("qalg", "string"), option("nsteps", "int", 0),
                      option("temp", "real", 0), option("nbeads", "int", 0),
@@ -266,6 +267,9 @@ class ApiTest(unittest.TestCase):
         minalg = [o for o in minimize["options"] if o["name"] == "minalg"][0]
         self.assertEqual("enum", minalg["type"])
         self.assertEqual(["LBFGS", "Newton", "Steep"], minalg["values"])
+        # Constraints in the minimization, which the page shows if the program has them
+        constrain = [o for o in minimize["options"] if o["name"] == "constrain"][0]
+        self.assertEqual(["no", "bonds", "angles"], constrain["values"])
         self.assertTrue(tasks[3]["progress"])
 
     # --- uploads ---
@@ -335,6 +339,18 @@ class ApiTest(unittest.TestCase):
         # The output file is in the directory of the job
         self.assertEqual(call["workdir"] / "minimized.pdb", call["options"]["c"])
         self.assertEqual(self.settings.job_timeout, call["timeout"])
+        self.assertNotIn("constrain", call["options"])
+
+    def test_minimize_with_constraints(self):
+        """!
+        @brief The constraints that the page asks for reach the program.
+        """
+        answer = self.client.post("/api/jobs", headers=self.headers, json={
+            "task": "minimize", "molecule": {"smiles": "CC(=O)C"},
+            "options": {"constrain": "angles"}})
+        self.assertEqual(200, answer.status_code)
+        self.assertEqual("finished", self.wait(answer.json()["id"])["status"])
+        self.assertEqual("angles", self.run.calls[0]["options"]["constrain"])
 
     def test_simulation_at_constant_temperature(self):
         """!

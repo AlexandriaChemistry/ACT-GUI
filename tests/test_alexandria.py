@@ -136,6 +136,45 @@ class RealProgramTest(unittest.TestCase):
         self.assertEqual(200, pdb.status_code)
         self.assertIn("ATOM", pdb.text)
 
+    def test_minimize_with_constraints(self):
+        """!
+        @brief Constrained bonds have the reference lengths of the force
+        field after the minimization, also when the angles are constrained,
+        through the distances between their outer atoms. Without constraints
+        the lengths are different, as are the angles with bonds only.
+        """
+        def lengths(constrain):
+            options = {} if constrain is None else {"constrain": constrain}
+            job = self.run_task({"task": "minimize", "molecule": {"smiles": "CC(=O)C"},
+                                 "options": options})
+            self.assertEqual("finished", job["status"], job["error"])
+            result = job["result"]
+            self.assertTrue(result["converged"])
+            x = result["coordinates"]["after"]
+            bonds = [b["atoms"] for b in result["molecule"]["bonds"]]
+            # The outer atoms of the angles: the other atoms of two bonds
+            # that share one atom
+            outer = []
+            for k, first in enumerate(bonds):
+                for second in bonds[k + 1:]:
+                    if len(set(first) & set(second)) == 1:
+                        outer.append(sorted(set(first) ^ set(second)))
+            # Acetone has nine bonds and fifteen angles
+            self.assertEqual((9, 15), (len(bonds), len(outer)))
+            return ([math.dist(x[i], x[j]) for i, j in bonds],
+                    [math.dist(x[i], x[j]) for i, j in outer])
+
+        def difference(first, second):
+            return max(abs(a - b) for a, b in zip(first, second))
+
+        free, bonds, angles = lengths(None), lengths("bonds"), lengths("angles")
+        # The six bonds of carbon and hydrogen have the same reference length
+        hydrogen = sorted(bonds[0])[:6]
+        self.assertLess(hydrogen[-1] - hydrogen[0], 1e-5)
+        self.assertLess(difference(bonds[0], angles[0]), 1e-5)
+        self.assertGreater(difference(free[0], bonds[0]), 1e-3)
+        self.assertGreater(difference(bonds[1], angles[1]), 1e-3)
+
     def test_charges(self):
         """!
         @brief The particles with their charges and positions.

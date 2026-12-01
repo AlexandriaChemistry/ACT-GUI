@@ -484,7 +484,9 @@ async function minimize() {
   const button = $("#run-min");
   button.disabled = true; pill("min-pill", "Minimizing…", "warn"); alertBox("");
   try {
-    const job = await runJob("minimize");
+    // Constrained bond lengths, or bond lengths and angles, if asked for
+    const constrain = $("#min-constrain-box").hidden ? "no" : $("#min-constrain").value;
+    const job = await runJob("minimize", constrain === "no" ? {} : { constrain });
     const r = job.result;
     state.min = r;
     pill("min-pill", r.converged ? "Converged" : "Not converged: " + r.status, r.converged ? "good" : "warn");
@@ -1210,6 +1212,9 @@ async function start() {
       state.sim.beads = !!sim && sim.options.some(o => o.name === "nbeads" && o.type);
       state.sim.thermo = state.sim.beads && sim.options.some(o => o.name === "thermo" && o.type);
       simForm();
+      // Constraints in the minimization need a program that has them
+      const min = (listed.tasks || []).find(t => t.name === "minimize");
+      $("#min-constrain-box").hidden = !(min && min.options.some(o => o.name === "constrain" && o.type));
     }).catch(() => {});
     $('#ffsel option[value="default"]').textContent = told.default_forcefield;
     addLibrary($("#ffsel"), told.forcefields);

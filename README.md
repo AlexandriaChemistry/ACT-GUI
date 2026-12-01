@@ -20,7 +20,9 @@ In development. What is there:
   SMILES string or a file, with the default force field or one that is
   uploaded, shown in three dimensions and coloured by charge; the table of
   charges; energy minimization with the original structure superimposed,
-  the RMSD and the energy terms; normal modes with the infrared spectrum,
+  the RMSD and the energy terms, optionally with the bond lengths, or the
+  bond lengths and angles, constrained to the reference values of the force
+  field; normal modes with the infrared spectrum,
   the animated vibrations and the thermochemistry; short simulations with
   the energies plotted while the simulation runs and the trajectory
   animated afterwards. A simulation can be at constant temperature, with
