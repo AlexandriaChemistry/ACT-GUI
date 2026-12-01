@@ -503,8 +503,8 @@ class ApiTest(unittest.TestCase):
         self.assertIn("Geometric", described["rules"])
         self.assertEqual(7, len(described["vsites"]))
         # This program does not tell what functions it has
-        self.assertEqual(["HARMONIC_ANGLES", "UREY_BRADLEY_ANGLES", "CROSS_BOND_ANGLES"],
-                         described["angles"])
+        self.assertEqual(["HARMONIC_ANGLES", "UREY_BRADLEY_ANGLES", "CROSS_BOND_ANGLES",
+                          "QUARTIC_ANGLES"], described["angles"])
 
     def test_generator_offers_the_functions_of_the_program(self):
         """!
@@ -527,14 +527,14 @@ class ApiTest(unittest.TestCase):
 
         for program, expected in ((older, ["HARMONIC_ANGLES", "UREY_BRADLEY_ANGLES"]),
                                   (missing, ["HARMONIC_ANGLES", "UREY_BRADLEY_ANGLES",
-                                             "CROSS_BOND_ANGLES"])):
+                                             "CROSS_BOND_ANGLES", "QUARTIC_ANGLES"])):
             app = create_app(self.settings, run=self.run, program_info=program)
             try:
                 described = TestClient(app).get("/api/generator", headers=self.headers).json()
             finally:
                 app.state.jobs.shutdown()
             self.assertEqual(expected, described["angles"])
-            self.assertEqual(4, len(described["bonds"]))
+            self.assertEqual(5, len(described["bonds"]))
 
     def generate(self, **generator):
         """!
