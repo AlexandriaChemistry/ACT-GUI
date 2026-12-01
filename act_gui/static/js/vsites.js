@@ -60,6 +60,7 @@ const KIND_HELP = {
   VSITE3S: "In the plane of the three atoms, atom 2 in the middle: atom 2 plus a times the vectors to atoms 1 and 3, the same for both.",
   VSITE3: "In the plane of the three atoms, atom 2 in the middle: atom 2 plus a times the vector to atom 1 and b times that to atom 3.",
   VSITE3FD: "In the plane of the three atoms, at the distance b (nm) from atom 2, towards the point at a fraction a between atoms 1 and 3.",
+  VSITE3FAD: "In the plane of the three atoms, at the distance b (nm) from atom 1, at the angle a (degrees) with the bond from atom 1 to atom 2, on the side of atom 3. Needs ACT newer than 1.96.",
   VSITE3OUTS: "Two sites, one on either side of the plane of the three atoms, atom 2 in the middle: a for both vectors in the plane and c (1/nm) times their normal.",
   VSITE3OUT: "Two sites, one on either side of the plane of the three atoms, atom 2 in the middle: a and b for the vectors to atoms 1 and 3 and c (1/nm) times their normal.",
   VSITE4S3: "Atom 1 in the middle of three equal atoms, as the nitrogen of an amine: atom 1 plus a times the vector to each of the others.",
@@ -74,7 +75,8 @@ const KIND_HELP = {
  */
 function proposed(name) {
   if (name === "vs2a") return [-0.5, 0.5];
-  if (name.startsWith("vs2fd") || name === "vs3fd_b") return [0, 0.1];     // a distance in nm
+  if (name.startsWith("vs2fd") || name === "vs3fd_b" || name === "vs3fad_b") return [0, 0.1];  // a distance in nm
+  if (name === "vs3fad_a") return [90, 130];                              // an angle in degrees
   if (name.endsWith("_c")) return [-12, 12];                                // out of the plane, 1/nm
   return [0, 0.4];
 }
@@ -113,6 +115,16 @@ export function sitePositions(kind, p, x) {
     case "VSITE3FD": {
       const t = add(sub(x[0], x[1]), scale(sub(x[2], x[1]), p.vs3fd_a));
       return [add(x[1], scale(t, p.vs3fd_b / (norm(t) || 1)))];
+    }
+    case "VSITE3FAD": {
+      // As constr_vsite3FAD of ACT: from atom 1, in the direction of atom 2
+      // and of the part of the vector from atom 2 to 3 normal to it
+      const u = sub(x[1], x[0]), lu = norm(u) || 1;
+      const jk = sub(x[2], x[1]);
+      const w = sub(jk, scale(u, (u[0] * jk[0] + u[1] * jk[1] + u[2] * jk[2]) / (lu * lu)));
+      const theta = p.vs3fad_a * Math.PI / 180;
+      return [add(add(x[0], scale(u, p.vs3fad_b * Math.cos(theta) / lu)),
+                  scale(w, p.vs3fad_b * Math.sin(theta) / (norm(w) || 1)))];
     }
     case "VSITE3OUTS": return out(p.vs3outs_a, p.vs3outs_a, p.vs3outs_c);
     case "VSITE3OUT": return out(p.vs3out_a, p.vs3out_b, p.vs3out_c);

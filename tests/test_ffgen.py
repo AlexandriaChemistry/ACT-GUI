@@ -595,15 +595,19 @@ class GeneratorTest(unittest.TestCase):
                 {"type": "v3y", "interaction": "VSITE3OUT", "atoms": ["hc_b", "c3_b", "hc_b"],
                  "parameters": {"vs3out_a": {"min": 0, "max": 0.5},
                                 "vs3out_b": {"min": 0, "max": 0.5},
-                                "vs3out_c": {"min": -10, "max": 10}}}]
+                                "vs3out_c": {"min": -10, "max": 10}}},
+                # At a fixed angle in degrees and distance in nm
+                {"type": "v3z", "interaction": "VSITE3FAD", "atoms": ["hc_b", "c3_b", "hc_b"],
+                 "parameters": {"vs3fad_a": {"min": 90, "max": 130},
+                                "vs3fad_b": {"min": 0, "max": 0.06}}}]
         chosen = self.choices(vsites={"files": ["vsite4_amine"], "sites": mine})
         self.assertEqual(tuple(mine), chosen.sites)
         made = ffgen.build(chosen, self.types)
         written = json.loads(made.vsites)["virtual_sites"]
-        self.assertEqual(mine, written[-2:])
-        self.assertEqual(len(ffgen.read_vsites("vsite4_amine")) + 2, len(written))
+        self.assertEqual(mine, written[-3:])
+        self.assertEqual(len(ffgen.read_vsites("vsite4_amine")) + 3, len(written))
         rows = table_of(made.atomtypes)
-        self.assertEqual(["v4n", "v2x", "v3y", "hc", "c3", "Na+"], list(rows))
+        self.assertEqual(["v4n", "v2x", "v3y", "v3z", "hc", "c3", "Na+"], list(rows))
         self.assertEqual(("VS", "v2x", "v2x_z"), (rows["v2x"]["element"], rows["v2x"]["bondtype"],
                                                   rows["v2x"]["zetatype"]))
         # Without sites nothing changes
@@ -755,7 +759,7 @@ class GeneratorTest(unittest.TestCase):
 
         # An older program, without the cross terms and with a function
         # that the interface does not have
-        older = program(anglefn=("UREY_BRADLEY_ANGLES", "QUARTIC_ANGLES", "HARMONIC_ANGLES"),
+        older = program(anglefn=("UREY_BRADLEY_ANGLES", "FUTURE_ANGLES", "HARMONIC_ANGLES"),
                         bondfn=ffgen.BOND_FUNCTIONS)
         described = ffgen.describe(self.types, older)
         self.assertEqual(["HARMONIC_ANGLES", "UREY_BRADLEY_ANGLES"], described["angles"])
@@ -765,7 +769,7 @@ class GeneratorTest(unittest.TestCase):
         newer = program(anglefn=ffgen.ANGLE_FUNCTIONS)
         self.assertEqual(list(ffgen.ANGLE_FUNCTIONS),
                          ffgen.describe(self.types, newer)["angles"])
-        for silent in (program(anglefn=()), program(anglefn=("QUARTIC_ANGLES",))):
+        for silent in (program(anglefn=()), program(anglefn=("FUTURE_ANGLES",))):
             self.assertEqual(list(ffgen.ANGLE_FUNCTIONS),
                              ffgen.describe(self.types, silent)["angles"])
         self.assertEqual(list(ffgen.ANGLE_FUNCTIONS), ffgen.describe(self.types)["angles"])

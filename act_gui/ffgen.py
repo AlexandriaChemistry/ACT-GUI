@@ -124,6 +124,32 @@ VDW_POTENTIALS: Dict[str, Potential] = {p.name: p for p in (
                "delta": (3, 12, "")},
               {"rmin": "WaldmanSigma", "epsilon": "HalgrenEpsilon", "gamma": "HogervorstSigma",
                "delta": "Arithmetic"}),
+    Potential("BUCKINGHAM",
+              "Exponential repulsion with 1/r^6 dispersion. Buckingham, Proc. Royal Soc. A "
+              "168 (1938) 264",
+              {"Abh": (0, 100000, "kJ/mol"), "bbh": (5, 50, "1/nm"),
+               "c6bh": (0, 0.005, "kJ/mol nm6")},
+              {"Abh": "Geometric", "bbh": "Arithmetic", "c6bh": "Geometric"}),
+    Potential("TANG_TOENNIES",
+              "Exponential repulsion with damped dispersion, one exponent for both. Tang & "
+              "Toennies, J. Chem. Phys. 80 (1984) 3726",
+              {"Att": (0, 100000, "kJ/mol"), "btt": (5, 50, "1/nm"),
+               "c6tt": (0, 0.005, "kJ/mol nm6"), "c8tt": (0, 0.002, "kJ/mol nm8"),
+               "c10tt": (0, 0.001, "kJ/mol nm10")},
+              {"Att": "Geometric", "btt": "Arithmetic", "c6tt": "Geometric",
+               "c8tt": "Geometric", "c10tt": "Geometric"}),
+    Potential("LJ8_6",
+              "Lennard-Jones potential with 1/r^8 repulsion: epsilon (3 (sigma/r)^8 - "
+              "4 (sigma/r)^6)",
+              {"sigma": (0, 1, "nm"), "epsilon": (0, 5, "kJ/mol")},
+              {"sigma": "Geometric", "epsilon": "Geometric"}),
+    Potential("LJ12_6_4",
+              "Lennard-Jones potential with a 1/r^4 term for ions and the dipoles they "
+              "induce, which is part of the induction. Li & Merz, J. Chem. Theory Comput. "
+              "10 (2014) 289",
+              {"sigma": (0, 1, "nm"), "epsilon": (0, 5, "kJ/mol"),
+               "gamma": (0, 0.01, "kJ/mol nm4")},
+              {"sigma": "Geometric", "epsilon": "Geometric", "gamma": "Geometric"}),
 )}
 ## The Van der Waals potential that is proposed
 DEFAULT_VDW = "WANG_BUCKINGHAM"
@@ -160,8 +186,9 @@ CHARGE_MODELS: Dict[str, str] = {
 DEFAULT_CHARGE_MODEL = "GAUSSIAN"
 
 ## The functions for bonds, angles and dihedrals, the proposed one first
-BOND_FUNCTIONS = ("HUA_BONDS", "HARMONIC_BONDS", "CUBIC_BONDS", "MORSE_BONDS")
-ANGLE_FUNCTIONS = ("HARMONIC_ANGLES", "UREY_BRADLEY_ANGLES", "CROSS_BOND_ANGLES")
+BOND_FUNCTIONS = ("HUA_BONDS", "HARMONIC_BONDS", "CUBIC_BONDS", "MORSE_BONDS", "QUARTIC_BONDS")
+ANGLE_FUNCTIONS = ("HARMONIC_ANGLES", "UREY_BRADLEY_ANGLES", "CROSS_BOND_ANGLES",
+                   "QUARTIC_ANGLES")
 DIHEDRAL_FUNCTIONS = ("FOURIER_DIHEDRALS", "PROPER_DIHEDRALS")
 ## The options of gen_ff that take these functions
 FUNCTION_OPTIONS = {"bonds": "bondfn", "angles": "anglefn", "dihedrals": "dihfn"}
@@ -186,6 +213,7 @@ SITE_KINDS: Dict[str, Tuple[int, Tuple[str, ...]]] = {
     "VSITE3S": (3, ("vs3sa",)),
     "VSITE3": (3, ("vs3a", "vs3b")),
     "VSITE3FD": (3, ("vs3fd_a", "vs3fd_b")),
+    "VSITE3FAD": (3, ("vs3fad_a", "vs3fad_b")),
     "VSITE3OUTS": (3, ("vs3outs_a", "vs3outs_c")),
     "VSITE3OUT": (3, ("vs3out_a", "vs3out_b", "vs3out_c")),
     "VSITE4S3": (4, ("vs4s3a",)),

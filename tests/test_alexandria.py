@@ -553,6 +553,31 @@ class RealProgramTest(unittest.TestCase):
         self.assertEqual("CROSS_BOND_ANGLES", kinds["ANGLES"])
         self.assertEqual("LINEAR_ANGLES", kinds["LINEAR_ANGLES"])
 
+    def test_generate_gpu_potentials(self):
+        """!
+        @brief Force fields with the Van der Waals potentials that the GPU
+        can train as well, and with quartic bonds and angles if the program
+        has them.
+        """
+        for vdw in ("BUCKINGHAM", "TANG_TOENNIES", "LJ8_6", "LJ12_6_4"):
+            made = self.run_task({"task": "gen_ff", "generator": {
+                "atomtypes": self.default_types(), "vdw": {"potential": vdw}}})
+            self.assertEqual("finished", made["status"], "%s: %s" % (vdw, made["error"]))
+            self.assertTrue(made["result"]["validation"]["ok"], vdw)
+            kinds = {inter["type"]: inter for inter in made["result"]["forcefield"]["interactions"]}
+            self.assertEqual(vdw, kinds["VANDERWAALS"]["function"])
+        described = self.client.get("/api/generator", headers=self.headers).json()
+        quartic = {"bonds": "QUARTIC_BONDS", "angles": "QUARTIC_ANGLES"}
+        if any(name not in described[kind] for kind, name in quartic.items()):
+            self.skipTest("This alexandria has no quartic bonds or angles")
+        made = self.run_task({"task": "gen_ff", "generator": {
+            "atomtypes": self.default_types(), **quartic}})
+        self.assertEqual("finished", made["status"], made["error"])
+        self.assertTrue(made["result"]["validation"]["ok"])
+        kinds = {inter["type"]: inter["function"]
+                 for inter in made["result"]["forcefield"]["interactions"]}
+        self.assertEqual(("QUARTIC_BONDS", "QUARTIC_ANGLES"), (kinds["BONDS"], kinds["ANGLES"]))
+
     @unittest.skipUnless(os.path.isdir(TESTDATA), "ACT_TESTDATA is not set")
     def test_geometry_from_a_molprop_file(self):
         """!

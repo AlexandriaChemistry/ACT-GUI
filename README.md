@@ -133,7 +133,13 @@ there or opened from a file:
   and dihedrals that your `alexandria` has are offered: `CROSS_BOND_ANGLES`,
   the cross terms between the two bonds and the angle with a harmonic
   potential on the distance between the outer atoms, as in flexible TIP4P
-  water, needs ACT 1.96 or newer. Under *Shells* the force constant of
+  water, needs ACT 1.96 or newer, as do `QUARTIC_BONDS` and
+  `QUARTIC_ANGLES`. The Van der Waals potentials include those that the
+  GPU can train: Lennard-Jones 12-6, 8-6 and 12-6-4, the buffered 14-7,
+  Buckingham, Wang-Buckingham, generalized Buckingham, Tang-Toennies, TT2b
+  and Slater-ISA with Tang-Toennies dispersion. Virtual sites of the kind
+  `VSITE3FAD`, at a fixed angle and distance, need ACT newer than 1.96.
+  Under *Shells* the force constant of
   the spring between shell and core can be fixed (`gen_ff -fixkshell`),
   such that training changes only the charge of the shell or its
   polarizability and the other one follows; its value is given or comes

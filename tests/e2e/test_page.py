@@ -1207,7 +1207,8 @@ class PageTest(unittest.TestCase):
         # picked again is let go of.
         pick(hydroxyl)
         self.assertEqual(["1", "2", "3"], [order(i) for i in (oxygen, 0, hydroxyl)])
-        self.assertEqual(["VSITE3S", "VSITE3", "VSITE3FD", "VSITE3OUTS", "VSITE3OUT"], kinds())
+        self.assertEqual(["VSITE3S", "VSITE3", "VSITE3FD", "VSITE3FAD", "VSITE3OUTS", "VSITE3OUT"],
+                         kinds())
         pick(0)
         self.assertEqual(["1", "", "2"], [order(i) for i in (oxygen, 0, hydroxyl)])
         self.click("#vs-clear")
