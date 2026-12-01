@@ -469,6 +469,23 @@ class PageTest(unittest.TestCase):
                          r" \| 3 virtual sites \| 3 charge distributions, radius 1/ζ$")
         self.assertGreater(moved(found), 0.001)
         self.assertLess(moved(found), 0.1)
+        # The table has the charges of the cores and the shells, each with
+        # the width of its distribution
+        self.wait(lambda b: b.find_element(By.ID, "q-dist-note").is_displayed())
+        heads = [h.text for h in self.browser.find_elements(By.CSS_SELECTOR, "#qtable th")]
+        self.assertEqual(["Atom", "Type", "Charge (e)", "Core (e)", "1/ζ (Å)", "Shell (e)", "1/ζ (Å)"], heads)
+        rows = self.browser.find_elements(By.CSS_SELECTOR, "#qtable tr.pick")
+        self.assertEqual(3, len(rows))
+        cells = [c.text for c in rows[0].find_elements(By.CSS_SELECTOR, "td.n")]
+        # Core and shell add up to the net charge of the oxygen
+        self.assertAlmostEqual(float(cells[0].replace("−", "-")),
+                               float(cells[1].replace("−", "-")) + float(cells[3].replace("−", "-")), delta=0.002)
+        # A picked atom stays to be seen: solid, in its own colour, with its label in front
+        self.click("#qtable tr.pick td")
+        self.wait(lambda b: "sel" in b.find_element(By.CSS_SELECTOR, "#qtable tr.pick").get_attribute("class"))
+        self.assertEqual("", self.errors())
+        self.shot("02c2-picked-in-distributions")
+        self.click("#qtable tr.pick td")
         self.assertEqual("", self.errors())
         self.shot("02c-sites-distributions")
         self.click("#clouds")

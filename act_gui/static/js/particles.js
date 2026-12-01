@@ -43,8 +43,8 @@ const SHELL_RADIUS = 0.58, SITE_RADIUS = 0.2;
 const SHELL_OPACITY = 0.45, HELD_OPACITY = 0.75;
 /** The smallest and the largest radius of the sphere of a charge distribution in Å. */
 const CLOUD_RADIUS = [0.15, 3];
-/** How much of what is behind the sphere of a charge distribution shows through. */
-const CLOUD_OPACITY = 0.3;
+/** How solid the sphere of a charge distribution is: enough to see it, while the atoms inside still show. */
+const CLOUD_OPACITY = 0.5;
 /** The smallest charge in e of which the distribution is drawn. */
 const SMALL_CHARGE = 1e-6;
 /** The smallest displacement of a shell in Å that is shown: the positions have three decimals. */
