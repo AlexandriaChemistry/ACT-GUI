@@ -17,6 +17,8 @@
   --pos: #2563c4;         /* positive charge */
   --series2: #6b7885;     /* second plot series */
   --shell: #7d3fc0;       /* a shell in the viewers */
+  --pick: #17a34a;        /* the atom that was picked in the viewers, unlike the colours of the charges */
+  --pick-ink: #ffffff;
   --font: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
   --radius: 10px;
@@ -28,14 +30,14 @@
   --bg: #000000; --surface: #0d0d0d; --stage: #050505; --ink: #ffffff; --muted: #b4b4b4;
   --line: #2e2e2e; --accent: #6eaaf0; --accent-ink: #000000; --accent-soft: #10243d;
   --good: #58c08a; --warn: #e0a84a; --bad: #f0796c; --neg: #f0796c; --pos: #7fb0f5;
-  --series2: #9a9a9a; --shell: #c39bff; color-scheme: dark;
+  --series2: #9a9a9a; --shell: #c39bff; --pick: #5ee38f; --pick-ink: #000000; color-scheme: dark;
 }
 /* Hippy: dark purple, yellow text and thick orange borders around everything */
 :root[data-theme="hippy"] {
   --bg: #2b0a3d; --surface: #3a1152; --stage: #22072f; --ink: #ffe94d; --muted: #e8cf6a;
   --line: #ff8c1a; --accent: #ff8c1a; --accent-ink: #2b0a3d; --accent-soft: #5a1f62;
   --good: #9dff6a; --warn: #ffb347; --bad: #ff6b8b; --neg: #ff6b6b; --pos: #6fd6ff;
-  --series2: #e0a3ff; --shell: #ff7ad9; --frame: 4px solid #ff8c1a; color-scheme: dark;
+  --series2: #e0a3ff; --shell: #ff7ad9; --pick: #9dff6a; --pick-ink: #2b0a3d; --frame: 4px solid #ff8c1a; color-scheme: dark;
 }
 :root[data-theme="hippy"] .card, :root[data-theme="hippy"] dialog.save { border: var(--frame); }
 :root[data-theme="hippy"] .btn, :root[data-theme="hippy"] .seg, :root[data-theme="hippy"] input[type="text"],

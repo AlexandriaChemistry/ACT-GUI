@@ -59,7 +59,12 @@ when that is switched on above it:
   the widest. The halos of the shells are left out then: the viewer does
   not draw a transparent sphere inside another one. A force field with
   point charges has nothing to show, which is said. The widths come from
-  the force field (`alexandria edit_ff -json`).
+  the force field (`alexandria edit_ff -json`). The table of charges then
+  has the charges of the core, the shell and the second charge of each
+  atom, each with the width of its distribution, and a row for each
+  virtual site with a charge. An atom that is picked in the table is drawn
+  solid, in green, with its label in front, so that it shows inside the
+  spheres.
 
 Both hold for the structure, the minimized structure, the vibrations, the
 trajectory of a simulation and the dimers of a scan, and a line in the

@@ -16,7 +16,7 @@
  */
 import { $, $$, addLibrary, alertBox, withoutDefault, call, el, fmt, libraryChoice, moveInk, pill, runTask, saveFile, seg, session, showOnly, tabs, toast, upload } from "./common.js";
 import { css, esc, limits, markPoint, plot, redrawPlots } from "./plot.js";
-import { countExtras, drawExtras, hasClouds, pdbAtoms, pdbFrames, shellsKey, wallKey, wallOf } from "./particles.js";
+import { countExtras, drawExtras, hasClouds, isShell, isSite, pdbAtoms, pdbFrames, shellsKey, wallKey, wallOf } from "./particles.js";
 import { startForceFields } from "./forcefield.js";
 import { startMolprops } from "./molprop.js";
 import { startCluster } from "./cluster.js";
@@ -243,13 +243,17 @@ function styleSpec() {
  * @param {number[][]} xyz The coordinates of the atoms in Å.
  */
 function labelAtoms(xyz) {
-  if (!state.ui.labels) return;
+  // The atom that was picked in the table of charges has its label also
+  // without the others, in the colour of what is picked
+  const focus = state.ui.tab === "charges" ? state.ui.focus : -1;
   xyz.forEach((c, i) => {
     const at = state.mol.atoms[i];
-    if (at.elem === "H" && state.ui.tab !== "charges") return;
+    if (i !== focus && (!state.ui.labels || (at.elem === "H" && state.ui.tab !== "charges"))) return;
     const text = state.ui.colour === "charge" ? (at.q > 0 ? "+" : "−") + Math.abs(at.q).toFixed(2) : at.elem + (i + 1);
-    V.addLabel(text, { position: { x: c[0], y: c[1], z: c[2] }, fontSize: 11, fontColor: css("--ink"),
-      backgroundColor: css("--surface"), backgroundOpacity: 0.82, borderThickness: 0, inFront: true,
+    const picked = i === focus;
+    V.addLabel(picked ? `${at.elem}${i + 1} ${text}` : text, { position: { x: c[0], y: c[1], z: c[2] },
+      fontSize: picked ? 13 : 11, fontColor: css(picked ? "--pick-ink" : "--ink"),
+      backgroundColor: css(picked ? "--pick" : "--surface"), backgroundOpacity: picked ? 1 : 0.82, borderThickness: 0, inFront: true,
       showBackground: true, alignment: "center" });
   });
 }
@@ -321,8 +325,17 @@ function scene() {
     m.setStyle({}, styleSpec());
     labelAtoms(state.xyz);
     if (ui.tab === "charges" && ui.focus >= 0) {
+      // The atom that was picked is solid, in a colour that no charge has, since
+      // the viewer leaves out a transparent sphere inside that of a charge
+      // distribution; the halo is for when there are none
+      const pick = css("--pick"), spec = styleSpec();
+      for (const kind of Object.keys(spec)) {
+        spec[kind] = { ...spec[kind], color: pick };
+        delete spec[kind].colorscheme;
+      }
+      m.setStyle({ index: ui.focus }, spec);
       const c = state.xyz[ui.focus];
-      V.addSphere({ center: { x: c[0], y: c[1], z: c[2] }, radius: 0.62, color: css("--accent"), opacity: 0.35 });
+      if (!hasClouds(shownWidths())) V.addSphere({ center: { x: c[0], y: c[1], z: c[2] }, radius: 0.62, color: pick, opacity: 0.35 });
     }
     if (ui.tab === "scan") scanAtoms(state.xyz);
     extras([state.xyzAll]);
@@ -388,15 +401,55 @@ async function fetchWidths() {
       alertBox("The charge distributions of the force field could not be fetched. " + e.message);
     }
   } finally { box.disabled = false; }
-  if (state.mol === mol) scene();
+  if (state.mol === mol) { chargeTable(); scene(); }
 }
 
-/** Fill the table of charges. */
+/**
+ * The charges of which an atom or a virtual site is made, with their
+ * distributions: its own charge (the core of an atom), that of its shell and
+ * its second charge.
+ * @param {number} k        The place of the atom or site among the particles.
+ * @param {object} widths   The distributions of the force field, see the task ff_charges.
+ * @returns {object} core, shell and second: each the charge in e and the zeta in 1/nm, 0 for a
+ * point charge; null if there is no such charge.
+ */
+function chargeParts(k, widths) {
+  const particles = state.mol.particles, p = particles[k], zeta = (type, key) => (widths.types[type] || {})[key] || 0;
+  const shells = particles.filter(other => isShell(other) && (other.parents || [])[0] === k);
+  return { core: { charge: p.charge, zeta: zeta(p.type, "zeta") },
+           shell: shells.length ? { charge: shells.reduce((sum, shell) => sum + shell.charge, 0), zeta: zeta(shells[0].type, "zeta") } : null,
+           second: p.charge_vs ? { charge: p.charge_vs, zeta: zeta(p.type, "zeta_vs") } : null };
+}
+
+/**
+ * Fill the table of charges. With the charge distributions drawn, it has
+ * the charges of the core, the shell and the second charge of each atom as
+ * well, each with the width of its distribution, and a row for each virtual
+ * site with a charge after the atoms.
+ */
 function chargeTable() {
-  const s = chargeScale(), table = $("#qtable");
-  table.innerHTML = `<tr><th>Atom</th><th>Type</th><th class="n">Charge (e)</th></tr>` + state.mol.atoms.map((a, i) =>
-    `<tr class="pick${i === state.ui.focus ? " sel" : ""}" data-i="${i}"><td>${esc(a.elem)}${i + 1}</td><td class="num">${esc(a.type)}</td>` +
-    `<td class="n">${fmt(a.q, 3)}<span class="qbar"><i></i></span></td></tr>`).join("");
+  const s = chargeScale(), table = $("#qtable"), particles = state.mol.particles;
+  const widths = shownWidths(), shown = hasClouds(widths);
+  const atomParts = shown ? state.mol.index.map(k => chargeParts(k, widths)) : [];
+  const sites = shown ? particles.map((p, k) => k).filter(k => isSite(particles[k]) &&
+    (Math.abs(particles[k].charge) > 1e-6 || particles[k].charge_vs)) : [];
+  const siteParts = sites.map(k => chargeParts(k, widths));
+  // The kinds of charge that the molecule has, the core always
+  const kinds = [["core", "Core"], ["shell", "Shell"], ["second", "Second charge"]]
+    .filter(([key]) => key === "core" || atomParts.concat(siteParts).some(parts => parts[key]));
+  const cells = parts => (shown ? kinds.map(([key]) => {
+    const part = parts && parts[key];
+    if (!part) return `<td class="n"></td><td class="n"></td>`;
+    return `<td class="n">${fmt(part.charge, 3)}</td><td class="n">${part.zeta > 0 ? fmt(10 / part.zeta, 2) : "point"}</td>`;
+  }).join("") : "");
+  table.innerHTML = `<tr><th>Atom</th><th>Type</th><th class="n">Charge (e)</th>` +
+    (shown ? kinds.map(([, name]) => `<th class="n">${name} (e)</th><th class="n" title="The width of the distribution">1/ζ (Å)</th>`).join("") : "") + `</tr>` +
+    state.mol.atoms.map((a, i) =>
+      `<tr class="pick${i === state.ui.focus ? " sel" : ""}" data-i="${i}"><td>${esc(a.elem)}${i + 1}</td><td class="num">${esc(a.type)}</td>` +
+      `<td class="n">${fmt(a.q, 3)}<span class="qbar"><i></i></span></td>${cells(atomParts[i])}</tr>`).join("") +
+    sites.map((k, n) => `<tr class="site"><td>${esc(particles[k].name || "Site")}</td><td class="num">${esc(particles[k].type)}</td>` +
+      `<td class="n"></td>${cells(siteParts[n])}</tr>`).join("");
+  $("#q-dist-note").hidden = !shown;
   // The bars are sized here: the page cannot carry style attributes
   $$("tr.pick", table).forEach((row, i) => {
     const q = state.mol.atoms[i].q, bar = $(".qbar i", row), w = Math.min(1, Math.abs(q) / s) * 50;
@@ -1099,7 +1152,11 @@ $("#extras").onchange = e => {
 $("#clouds").onchange = e => {
   state.ui.clouds = e.target.checked;
   if (state.ui.clouds && state.mol && !state.widths.has(state.mol.ffkey)) fetchWidths();
-  else scene();
+  else {
+    // The table has the distributed charges while the distributions are drawn
+    if (state.mol) chargeTable();
+    scene();
+  }
 };
 $("#ghost").onchange = e => { state.ui.ghost = e.target.checked; scene(); };
 $("#reset").onclick = () => { zoomed = false; scene(); };
