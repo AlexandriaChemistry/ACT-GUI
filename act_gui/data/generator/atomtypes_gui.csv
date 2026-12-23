@@ -14,6 +14,9 @@ hs|H|1|1|1|0.031|1|0|0|0|0|0.75|Hydrogen on sulfur
 hcl|H|1|1|1|0.031|1|0|0|0|0|0.75|Hydrogen on chlorine
 hbr|H|1|1|1|0.031|1|0|0|0|0|0.75|Hydrogen on bromine
 hi|H|1|1|1|0.031|1|0|0|0|0|0.75|Hydrogen on iodine
+hsi|H|1|0|1|0.031|1|0|0|0|0|0.75|Hydrogen on silicon
+has|H|1|0|1|0.031|1|0|0|0|0|0.75|Hydrogen on arsenic
+hse|H|1|0|1|0.031|1|0|0|0|0|0.75|Hydrogen on selenium
 hw|H|1|1|1|0.031|2|0|0|0|0|0.75|Water hydrogen
 b|B|5|0|1|0.098|2|0|0|0|0|0|boron
 c1|C|6|1|1|0.069|2|0|0|0|0|0|sp carbon
@@ -23,18 +26,37 @@ n1|N|7|1|1|0.071|2|0|0|0|0|0|sp1 nitrogen
 n2|N|7|1|1|0.071|2|0|0|0|0|0|sp2 nitrogen
 n3|N|7|1|1|0.071|2|0|0|0|0|0|sp3 nitrogen
 n4|N|7|1|1|0.071|2|0|0|0|0|0|positively charged sp3 nitrogen
+n1p|N|7|0|1|0.071|2|0|0|0|0|0|positively charged sp nitrogen
+n2p|N|7|0|1|0.071|2|0|0|0|0|0|sp2 nitrogen with or sharing a positive charge
 o1|O|8|1|1|0.066|2|0|0|0|0|0|sp oxygen
 o2|O|8|1|1|0.066|2|0|0|0|0|0|sp2 oxygen
 o3|O|8|1|1|0.066|2|0|0|0|0|0|sp3 oxygen
+om|O|8|0|1|0.066|2|0|0|0|0|0|terminal oxygen of an anion
+o1p|O|8|0|1|0.066|2|0|0|0|0|0|positively charged sp oxygen
+o2p|O|8|0|1|0.066|2|0|0|0|0|0|positively charged sp2 oxygen
+o3p|O|8|0|1|0.066|2|0|0|0|0|0|positively charged sp3 oxygen
 ow|O|8|1|1|0.066|2|0|0|0|0|0|Water oxygen
 f|F|9|1|1|0.057|2|0|0|0|0|0|fluorine
+si1|Si|14|0|1|0.111|3|0|0|0|0|0|sp silicon
+si2|Si|14|0|1|0.111|3|0|0|0|0|0|sp2 silicon
+si3|Si|14|0|1|0.111|3|0|0|0|0|0|sp3 silicon
 p1|P|15|1|1|0.107|3|0|0|0|0|0|sp phosphor
 p2|P|15|1|1|0.107|3|0|0|0|0|0|sp2 phosphor
 p3|P|15|1|1|0.107|3|0|0|0|0|0|sp3 phosphor
+p2p|P|15|0|1|0.107|3|0|0|0|0|0|positively charged sp2 phosphor
+p3p|P|15|0|1|0.107|3|0|0|0|0|0|positively charged sp3 phosphor
 s1|S|16|1|1|0.105|3|0|0|0|0|0|sp sulfur
 s2|S|16|1|1|0.105|3|0|0|0|0|0|sp2 sulfur
 s3|S|16|1|1|0.105|3|0|0|0|0|0|sp3 sulfur
+s2p|S|16|0|1|0.105|3|0|0|0|0|0|positively charged sp2 sulfur
+s3p|S|16|0|1|0.105|3|0|0|0|0|0|positively charged sp3 sulfur
 cl|Cl|17|1|1|0.102|3|0|0|0|0|0|chlorine
+as1|As|33|0|1|0.119|4|0|0|0|0|0|sp arsenic
+as2|As|33|0|1|0.119|4|0|0|0|0|0|sp2 arsenic
+as3|As|33|0|1|0.119|4|0|0|0|0|0|sp3 arsenic
+se1|Se|34|0|1|0.12|4|0|0|0|0|0|sp selenium
+se2|Se|34|0|1|0.12|4|0|0|0|0|0|sp2 selenium
+se3|Se|34|0|1|0.12|4|0|0|0|0|0|sp3 selenium
 br|Br|35|1|1|0.12|4|0|0|0|0|0|bromine
 i|I|53|1|1|0.139|5|0|0|0|0|0|iodine
 He|He|2|1|0|0|1|0|0|0|0|0|Helium
@@ -48,6 +70,25 @@ Cl-|Cl|17|1|0|0|3|-1|0|0|0|0|Chloride anion
 Ar|Ar|18|1|0|0|3|0|0|0|0|0|Argon
 K+|K|19|1|0|0|3|1|0|0|0|0|Potassium cation
 Ca2+|Ca|20|0|0|0|4|2|0|0|0|0|Calcium cation
+V2+|V|23|0|0|0|4|2|0|0|0|0|Vanadium(II) cation
+V3+|V|23|0|0|0|4|3|0|0|0|0|Vanadium(III) cation
+V4+|V|23|0|0|0|4|4|0|0|0|0|Vanadium(IV) cation
+V5+|V|23|0|0|0|4|5|0|0|0|0|Vanadium(V) cation
+Cr2+|Cr|24|0|0|0|4|2|0|0|0|0|Chromium(II) cation
+Cr3+|Cr|24|0|0|0|4|3|0|0|0|0|Chromium(III) cation
+Cr6+|Cr|24|0|0|0|4|6|0|0|0|0|Chromium(VI) cation
+Mn2+|Mn|25|0|0|0|4|2|0|0|0|0|Manganese(II) cation
+Mn3+|Mn|25|0|0|0|4|3|0|0|0|0|Manganese(III) cation
+Mn4+|Mn|25|0|0|0|4|4|0|0|0|0|Manganese(IV) cation
+Mn7+|Mn|25|0|0|0|4|7|0|0|0|0|Manganese(VII) cation
+Fe2+|Fe|26|0|0|0|4|2|0|0|0|0|Iron(II) cation
+Fe3+|Fe|26|0|0|0|4|3|0|0|0|0|Iron(III) cation
+Co2+|Co|27|0|0|0|4|2|0|0|0|0|Cobalt(II) cation
+Co3+|Co|27|0|0|0|4|3|0|0|0|0|Cobalt(III) cation
+Ni2+|Ni|28|0|0|0|4|2|0|0|0|0|Nickel(II) cation
+Cu+|Cu|29|0|0|0|4|1|0|0|0|0|Copper(I) cation
+Cu2+|Cu|29|0|0|0|4|2|0|0|0|0|Copper(II) cation
+Zn2+|Zn|30|0|0|0|4|2|0|0|0|0|Zinc(II) cation
 Br-|Br|35|1|0|0|4|-1|0|0|0|0|Bromide anion
 Kr|Kr|36|1|0|0|4|0|0|0|0|0|Krypton
 Rb+|Rb|37|1|0|0|5|1|0|0|0|0|Rubidium cation

@@ -73,6 +73,54 @@ class GeneratorTest(unittest.TestCase):
         self.assertEqual((0.0, 0.75), (self.types["hc"].qmin, self.types["hc"].qmax))
         self.assertTrue(carbon.comment)
 
+    def test_ion_atom_types(self):
+        """!
+        @brief The atom types of atoms in ions, of silicon, arsenic and
+        selenium and of the transition metal ions, as atom_bond.xml of
+        ACT-utilities assigns them, can be chosen. They are not selected
+        by default, and make a force field as the other types do.
+        """
+        bonded = {"om": "O", "n1p": "N", "n2p": "N", "o1p": "O", "o2p": "O", "o3p": "O",
+                  "s2p": "S", "s3p": "S", "p2p": "P", "p3p": "P",
+                  "si1": "Si", "si2": "Si", "si3": "Si", "as1": "As", "as2": "As", "as3": "As",
+                  "se1": "Se", "se2": "Se", "se3": "Se", "hsi": "H", "has": "H", "hse": "H"}
+        for name, element in bonded.items():
+            atom = self.types[name]
+            self.assertEqual(element, atom.element, msg=name)
+            self.assertGreater(atom.bonds, 0, msg=name)
+            self.assertGreater(atom.radius, 0, msg=name)
+            self.assertEqual(0, atom.charge, msg=name)
+            self.assertFalse(atom.default, msg=name)
+            self.assertTrue(atom.comment, msg=name)
+        self.assertEqual({(14, 3), (33, 4), (34, 4)},
+                         {(self.types[n].atomnr, self.types[n].row) for n in ("si3", "as3", "se3")})
+        for name in ("hsi", "has", "hse"):
+            self.assertEqual((1, 0.0, 0.75), (self.types[name].atomnr, self.types[name].qmin,
+                                              self.types[name].qmax))
+        ions = {"V": (23, [2, 3, 4, 5]), "Cr": (24, [2, 3, 6]), "Mn": (25, [2, 3, 4, 7]),
+                "Fe": (26, [2, 3]), "Co": (27, [2, 3]), "Ni": (28, [2]), "Cu": (29, [1, 2]),
+                "Zn": (30, [2])}
+        for element, (atomnr, charges) in ions.items():
+            for charge in charges:
+                name = "%s%s+" % (element, charge if charge > 1 else "")
+                atom = self.types[name]
+                self.assertEqual((element, atomnr, charge, 0, 4),
+                                 (atom.element, atom.atomnr, atom.charge, atom.bonds, atom.row),
+                                 msg=name)
+                self.assertFalse(atom.default, msg=name)
+        # The table of gen_ff: an atom with bonds has a bond type, an ion does not
+        made = ffgen.build(self.choices(atomtypes=[{"name": "om"}, {"name": "n2p", "shell": True},
+                                                   {"name": "se3"}, {"name": "Fe3+"}]), self.types)
+        rows = table_of(made.atomtypes)
+        self.assertEqual(["om", "n2p", "n2p_s", "se3", "Fe3+"], list(rows))
+        self.assertEqual(("O", "om_b", "8"), (rows["om"]["element"], rows["om"]["bondtype"],
+                                              rows["om"]["atomicnumber"]))
+        self.assertEqual("n2p_s", rows["n2p"]["poltype"])
+        self.assertEqual(("Se", "se3_b", "34"), (rows["se3"]["element"], rows["se3"]["bondtype"],
+                                                 rows["se3"]["atomicnumber"]))
+        self.assertEqual(("Fe", "Fe3+", "26"), (rows["Fe3+"]["element"], rows["Fe3+"]["bondtype"],
+                                                rows["Fe3+"]["atomicnumber"]))
+
     def test_virtual_site_files(self):
         """!
         @brief Every file with virtual sites is there and has sites with a

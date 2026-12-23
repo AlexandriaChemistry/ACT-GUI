@@ -656,6 +656,19 @@ types are only here since `actgui` was removed from ACT-utilities; the
 virtual sites are also in the directory `share` of ACT-utilities, as
 examples for `alexandria gen_ff`.
 
+The atom types are those that `atom_bond.xml` of ACT-utilities assigns to
+the atoms of a compound. Next to the types of neutral compounds and the
+alkali, alkaline earth and halide ions there are types for atoms in ions
+(`om` for the terminal oxygens of an anion, `n1p`, `n2p`, `o1p` to `o3p`,
+`s2p`, `s3p`, `p2p` and `p3p` for atoms with a positive charge), for
+silicon, arsenic and selenium (`si1` to `si3`, `as1` to `as3`, `se1` to
+`se3`, and `hsi`, `has` and `hse` for their hydrogens) and for the ions of
+the transition metals from vanadium to zinc (`Fe2+`, `Fe3+`, `Zn2+` and so
+on). These are not selected when the page opens. A force field needs
+them for compounds that have such atoms in a molprop file made with a
+version of ACT-utilities that assigns them; see the section on atom types
+in the manual of ACT.
+
 ## The logo
 
 `act_gui/static/img/act-logo.png` (in the header of the page) and
