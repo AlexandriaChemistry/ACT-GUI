@@ -293,6 +293,12 @@ class PageTest(unittest.TestCase):
         # The style sheet shows this title in capitals
         self.assertIn("thermochemistry at 298.15 k", self.text("#thermo-title").lower())
         self.assertIn("Zero point energy", self.text("#thermo"))
+        # A newer alexandria counts the rotatable bonds: acetone has none
+        if self.browser.find_element(By.ID, "nma-sconf-box").is_displayed():
+            self.assertIn("Standard entropy, conformation", self.text("#thermo"))
+            self.assertIn("no rotatable bonds", self.text("#thermo-note"))
+        else:
+            self.assertEqual("", self.text("#thermo-note"))
         self.assertRegex(self.text("#scene-title"), r"^Vibration at \d+ cm⁻¹$")
         # Another mode
         self.click("#modetable tr.pick td")
@@ -548,6 +554,80 @@ class PageTest(unittest.TestCase):
         self.shot("02e-shells-at-the-wall")
         self.click("#extras")
 
+    def test_2b3b_rotatable_bonds(self):
+        """!
+        @brief The thermochemistry of a flexible compound tells the number of
+        rotatable bonds and the entropy that is added for them, in the normal
+        mode analysis and in a simulation, and both can leave it out.
+        """
+        self.open_page()
+        shown = lambda ident: self.browser.find_element(By.ID, ident).is_displayed()  # noqa: E731
+        # 1-Butanol has two rotatable bonds
+        box = self.browser.find_element(By.ID, "smiles")
+        box.clear()
+        box.send_keys("CCCCO")
+        self.click("#load")
+        self.wait(lambda b: len(b.find_elements(By.CSS_SELECTOR, "#qtable tr.pick")) == 15)
+        self.click('#tasks button[data-tab="modes"]')
+        if not shown("nma-sconf-box"):
+            self.skipTest("This alexandria program does not count rotatable bonds")
+        self.assertTrue(self.browser.find_element(By.ID, "nma-sconf").is_selected())
+
+        def entropy(part):
+            row = [line for line in self.text("#thermo").splitlines()
+                   if line.startswith("Standard entropy, " + part)][0]
+            return float(row.split()[3].replace("−", "-"))
+
+        def modes():
+            self.click("#run-nma")
+            self.wait(lambda b: b.find_element(By.ID, "run-nma").is_enabled()
+                      and b.find_element(By.ID, "nma-pill").text == "39 modes")
+            self.assertEqual("", self.errors())
+
+        modes()
+        self.assertAlmostEqual(16.63, entropy("conformation"), places=2)
+        total = entropy("total")
+        note = self.text("#thermo-note")
+        self.assertIn("The compound has 2 rotatable bonds", note)
+        self.assertIn("the standard entropy includes 16.63 J/mol K", note)
+        self.shot("04b-rotatable-bonds")
+        # Without the entropy of the other conformations
+        self.click("#nma-sconf")
+        modes()
+        self.assertEqual(0, entropy("conformation"))
+        self.assertAlmostEqual(total - 16.63, entropy("total"), places=1)
+        note = self.text("#thermo-note")
+        self.assertIn("The compound has 2 rotatable bonds", note)
+        self.assertIn("is not added", note)
+        self.click("#nma-sconf")
+
+        # A simulation: the choice comes with the thermochemistry
+        self.click('#tasks button[data-tab="simulate"]')
+        self.click('#ensemble button[data-v="nvt"]')
+        self.assertTrue(shown("thermo-field"))
+        if not self.browser.find_element(By.ID, "sim-thermo-on").is_selected():
+            self.assertFalse(shown("sconf-field"))
+            self.click("#sim-thermo-on")
+        self.assertTrue(shown("sconf-field"))
+        self.assertTrue(self.browser.find_element(By.ID, "sim-sconf").is_selected())
+        for ident, value in (("nbeads", "1"), ("nsteps", "2000"), ("dt", "0.25")):
+            field = self.browser.find_element(By.ID, ident)
+            field.clear()
+            field.send_keys(value)
+        self.click("#run-sim")
+        self.wait(lambda b: b.find_element(By.ID, "run-sim").is_enabled()
+                  and b.find_element(By.ID, "simbar").get_attribute("style").find("100%") >= 0, 180)
+        self.assertEqual("", self.errors())
+        note = self.text("#sim-thermo-note")
+        self.assertIn("The compound has 2 rotatable bonds", note)
+        self.assertIn("include 16.629 J/mol K for its other conformations", note)
+        # The entropy that was added is told, it is no quantity of the table
+        self.assertNotIn("Conformational", self.text("#sim-thermo"))
+        self.click("#sim-thermo-on")
+        self.assertFalse(shown("sconf-field"))
+        self.click('#ensemble button[data-v="nve"]')
+        self.assertEqual("", self.errors())
+
     @unittest.skipUnless(os.path.isdir(TESTDATA), "ACT_TESTDATA is not set")
     def test_2b4_simulation_at_constant_temperature(self):
         """!
@@ -587,8 +667,12 @@ class PageTest(unittest.TestCase):
         self.assertIn("Classical dynamics with a thermostat", self.text("#sim-note"))
         fill("nbeads", "8")
         self.assertIn("ring polymer of 8 beads", self.text("#sim-note"))
+        # The entropy of the other conformations is part of the thermochemistry
+        self.assertFalse(shown("sconf-field"))
         self.click("#sim-thermo-on")
         self.assertIn("eight more simulations", self.text("#sim-note"))
+        self.assertEqual(self.browser.find_element(By.ID, "nma-sconf-box").get_attribute("hidden") is None,
+                         shown("sconf-field"))
         fill("nsteps", "2000")
         fill("dt", "0.25")
         run()
@@ -610,6 +694,11 @@ class PageTest(unittest.TestCase):
         self.assertIn("J/mol K", table)
         note = self.text("#sim-thermo-note")
         self.assertIn("what harmonic oscillators lack with 8 beads", note)
+        # A newer alexandria counts the rotatable bonds: acetone has none
+        if shown("sconf-field"):
+            self.assertIn("no rotatable bonds", note)
+        else:
+            self.assertNotIn("rotatable", note)
         self.assertIn("thermodynamic integration", note)
         self.assertIn("quantum effects", note)
         # A newer alexandria gives the zero point energy of the simulation

@@ -23,11 +23,15 @@ In development. What is there:
   the RMSD and the energy terms, optionally with the bond lengths, or the
   bond lengths and angles, constrained to the reference values of the force
   field; normal modes with the infrared spectrum,
-  the animated vibrations and the thermochemistry; short simulations with
+  the animated vibrations and the thermochemistry, which tells the number
+  of rotatable bonds and adds the gas constant for each of them to the
+  standard entropy, for the other conformations of a flexible compound,
+  unless that is switched off; short simulations with
   the energies plotted while the simulation runs and the trajectory
   animated afterwards. A simulation can be at constant temperature, with
   beads for path integral molecular dynamics: with the thermochemistry of
-  a compound next to that of the normal modes, or for a dimer a wall, the
+  a compound next to that of the normal modes, with the same entropy for
+  the rotatable bonds, or for a dimer a wall, the
   binding energy and the distribution of the distance.
 
 The viewer of the molecule shows what a molecule has besides its atoms

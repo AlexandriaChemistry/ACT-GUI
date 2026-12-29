@@ -115,8 +115,13 @@ class RealProgramTest(unittest.TestCase):
         @brief The forms are built from what the program says about itself.
         """
         tasks = self.client.get("/api/tasks", headers=self.headers).json()["tasks"]
+        # An older program does not have the option for the entropy of the
+        # other conformations: the page then does not offer it
+        newer = ("sconf",)
         for task in tasks:
             for option in task["options"]:
+                if option["name"] in newer and "type" not in option:
+                    continue
                 self.assertIn("type", option, "%s %s" % (task["name"], option["name"]))
                 self.assertTrue(option["description"])
 
@@ -196,6 +201,34 @@ class RealProgramTest(unittest.TestCase):
         spectrum = self.client.get("/api/jobs/%s/files/ir" % job["id"], headers=self.headers)
         self.assertEqual(200, spectrum.status_code)
 
+    def test_entropy_of_the_conformations(self):
+        """!
+        @brief The normal mode analysis counts the rotatable bonds and adds
+        the gas constant for each to the standard entropy, unless it is
+        asked not to.
+        """
+        import act  # pylint: disable=import-outside-toplevel
+        if not act.program_info().find_command("nma").has_option("sconf"):
+            self.skipTest("This alexandria program does not count rotatable bonds")
+        gas_constant = 8.314462618
+        entropy = {}
+        # 1-Butanol has two rotatable bonds, acetone none
+        for smiles, bonds in (("CCCCO", 2), ("CC(=O)C", 0)):
+            for added in (True, False):
+                job = self.run_task({"task": "nma", "molecule": {"smiles": smiles},
+                                     "options": {} if added else {"sconf": False}})
+                self.assertEqual("finished", job["status"], job["error"])
+                thermo = job["result"]["Thermochemistry"]["Alexandria"]
+                self.assertEqual(bonds, thermo["Rotatable bonds"], smiles)
+                found = thermo["T=298.15"]["Standard entropy"]
+                self.assertAlmostEqual(bonds * gas_constant if added else 0,
+                                       found["Conformation"]["value"], places=3)
+                self.assertEqual("J/mol K", found["Conformation"]["unit"])
+                entropy[smiles, added] = found["Total"]["value"]
+        self.assertAlmostEqual(2 * gas_constant, entropy["CCCCO", True] - entropy["CCCCO", False],
+                               places=3)
+        self.assertAlmostEqual(entropy["CC(=O)C", True], entropy["CC(=O)C", False], places=6)
+
     def test_simulation_with_progress(self):
         """!
         @brief A short simulation reports its progress and gives a trajectory.
@@ -266,6 +299,11 @@ class RealProgramTest(unittest.TestCase):
         thermo = job["result"]["Simulation with beads"]["Thermochemistry"]
         self.assertEqual(8, thermo["Beads"])
         self.assertEqual(2, thermo["Symmetry number"])
+        # A newer alexandria counts the rotatable bonds: water has none
+        if "Rotatable bonds" in thermo:
+            self.assertEqual(0, thermo["Rotatable bonds"])
+            self.assertEqual(0, thermo["Conformational entropy"]["value"])
+            self.assertNotIn("Harmonic", thermo["Conformational entropy"])
         for name in ("Internal energy", "Enthalpy", "Heat capacity cV", "Heat capacity cP",
                      "Standard entropy", "Gibbs energy"):
             self.assertIn("Harmonic", thermo[name])

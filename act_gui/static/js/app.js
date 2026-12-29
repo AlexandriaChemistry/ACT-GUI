@@ -39,7 +39,7 @@ const state = {
   widths: new Map(),    // the charge distributions of the force fields that were asked for, see the task ff_charges
   min: null,            // result of the minimization
   nma: null,            // result of the normal mode analysis
-  sim: { points: [], series: "EPOT", job: null, pdb: null, nsteps: 0, beads: false, thermo: false, hist: [], histSeries: "p" },  // beads, thermo: whether the program can simulate at constant temperature and compute the thermochemistry; hist: the distribution of the distance in a dimer
+  sim: { points: [], series: "EPOT", job: null, pdb: null, nsteps: 0, beads: false, thermo: false, sconf: false, hist: [], histSeries: "p" },  // beads, thermo: whether the program can simulate at constant temperature and compute the thermochemistry; sconf: whether it adds the entropy of the other conformations; hist: the distribution of the distance in a dimer
   scan: { parts: [], points: [], job: null, running: null, picked: -1, pdb: null },  // the scan of a dimer: its compounds, points and the structure shown
   ui: { style: "ball", colour: "charge", labels: true, tab: "charges", focus: -1, ghost: true, mode: 0,
         reverse: false,     // reverse: wavenumbers from high to low in the spectrum
@@ -465,11 +465,11 @@ function resetResults() {
   state.min = null; state.nma = null; state.jobs = { nma: null, sim: null, openmm: null };
   pill("omm-pill", "");
   $("#ir-pdf").hidden = true; $("#ir-xvg").hidden = true; $("#e-pdf").hidden = true;
-  state.sim = { points: [], series: state.sim.series, job: null, pdb: null, nsteps: 0, beads: state.sim.beads, thermo: state.sim.thermo, hist: [], histSeries: state.sim.histSeries };
+  state.sim = { points: [], series: state.sim.series, job: null, pdb: null, nsteps: 0, beads: state.sim.beads, thermo: state.sim.thermo, sconf: state.sim.sconf, hist: [], histSeries: state.sim.histSeries };
   $("#sim-results").hidden = true; $("#e-spread").hidden = true; $("#e-distance").hidden = true;
   state.ui.focus = -1; state.ui.mode = 0;
   $("#rmsd").textContent = "–"; $("#dE").textContent = "–";
-  for (const id of ["etable", "modetable", "thermo"]) document.getElementById(id).textContent = "";
+  for (const id of ["etable", "modetable", "thermo", "thermo-note"]) document.getElementById(id).textContent = "";
   for (const id of ["irplot", "eplot"]) document.getElementById(id).textContent = "";
   for (const id of ["min-pill", "nma-pill"]) pill(id, "");
   $("#simbar").style.width = "0";
@@ -598,6 +598,22 @@ function unitRows(obj, prefix = "") {
   return rows;
 }
 
+/**
+ * What the thermochemistry says about the rotatable bonds of the compound.
+ * @param {number|undefined} bonds The number of rotatable bonds, not a number if the program does not count them.
+ * @param {number} entropy The entropy that was added for the other conformations (J/mol K), zero if none.
+ * @param {string} where   What the entropy was added to, with its verb.
+ * @param {number} digits  The number of decimals of the entropy.
+ * @returns {string} A sentence or two, empty without a count.
+ */
+function rotatableNote(bonds, entropy, where, digits) {
+  if (typeof bonds !== "number") return "";
+  if (bonds === 0) return "The compound has no rotatable bonds: there is no entropy of other conformations to add.";
+  const count = `The compound has ${bonds} rotatable ${bonds === 1 ? "bond" : "bonds"}`;
+  if (!(entropy > 0)) return count + ". The entropy of its other conformations is not added.";
+  return `${count}: ${where} ${fmt(entropy, digits)} J/mol K for its other conformations, the gas constant for each rotatable bond.`;
+}
+
 /** Draw the spectrum and fill the tables of the normal modes. */
 function modesPanel() {
   const r = state.nma;
@@ -619,6 +635,9 @@ function modesPanel() {
     const key = Object.keys(thermo).filter(k => k.startsWith("T=")).pop();
     $("#thermo-title").textContent = "Thermochemistry at " + key.slice(2) + " K";
     $("#thermo").innerHTML = `<tr><th>Quantity</th><th class="n">Value</th><th>Unit</th></tr>` + unitRows(thermo[key]);
+    // Newer versions of alexandria count the rotatable bonds
+    const added = (thermo[key]["Standard entropy"] || {}).Conformation;
+    $("#thermo-note").textContent = rotatableNote(thermo["Rotatable bonds"], added ? added.value : 0, "the standard entropy includes", 2);
   }
 }
 
@@ -627,7 +646,8 @@ async function normalModes() {
   const button = $("#run-nma");
   button.disabled = true; pill("nma-pill", "Running…", "warn"); alertBox("");
   try {
-    const job = await runJob("nma");
+    // The program adds the entropy of the other conformations unless it is told not to
+    const job = await runJob("nma", !$("#nma-sconf-box").hidden && !$("#nma-sconf").checked ? { sconf: false } : {});
     state.nma = job.result;
     state.spectrum = parseXvg(await (await call(`/jobs/${job.id}/files/ir`)).text());
     state.jobs.nma = job.id; $("#ir-pdf").hidden = !session.pdf; $("#ir-xvg").hidden = false;
@@ -673,6 +693,7 @@ function simForm() {
   // A wall and the binding energy are for a dimer or a cluster, the thermochemistry for one compound
   $("#rwall-field").hidden = $("#monomers-field").hidden = !nvt || parts < 2;
   $("#thermo-field").hidden = !nvt || parts !== 1 || !state.sim.thermo;
+  $("#sconf-field").hidden = $("#thermo-field").hidden || !state.sim.sconf || !$("#sim-thermo-on").checked;
   let note = "";
   if (nvt) {
     note = beads > 1
@@ -731,6 +752,10 @@ function simResults(result) {
     $("#sim-thermo").innerHTML = `<tr><th>Quantity</th><th class="n">Harmonic</th><th class="n">Simulation</th><th>Unit</th></tr>` +
       quantities.map(q => `<tr><td>${esc(q)}</td><td class="n">${tc[q].Harmonic.toFixed(3)}</td><td class="n">${plusMinus(tc[q], 3)}</td><td>${esc(tc[q].Unit)}</td></tr>`).join("");
     let text = `Harmonic: the rigid rotor with harmonic oscillators of the normal mode analysis of the minimized compound. The energies are relative to that minimum. The rotational symmetry number is ${tc["Symmetry number"]}.`;
+    // Newer versions of alexandria count the rotatable bonds
+    const rotatable = rotatableNote(tc["Rotatable bonds"], (tc["Conformational entropy"] || {}).value,
+      "the standard entropy and the Gibbs energy, the harmonic ones and those of the simulation, include", 3);
+    if (rotatable) text += " " + rotatable;
     const bead = tc["Bead correction"];
     if (bead) text += ` The simulation includes what harmonic oscillators lack with ${tc.Beads} beads: ${bead.Energy.value.toFixed(3)} kJ/mol in the energy and ${bead["Heat capacity"].value.toFixed(2)} J/mol K in the heat capacity. If that is much, use more beads.`;
     else if (tc.Beads === 1) text += " With one bead the simulation is classical, while the harmonic oscillators are quantum mechanical.";
@@ -775,6 +800,7 @@ async function simulate() {
     if (parts > 1 && rwall > 0) options.rwall = rwall;
     if (parts > 1 && $("#monomers").checked) options.monomers = true;
     if (parts === 1 && state.sim.thermo && $("#sim-thermo-on").checked) options.thermo = true;
+    if (options.thermo && state.sim.sconf && !$("#sim-sconf").checked) options.sconf = false;
   }
   const button = $("#run-sim"), stop = $("#stop-sim");
   button.disabled = true; stop.hidden = false; alertBox("");
@@ -1268,6 +1294,10 @@ async function start() {
       const sim = (listed.tasks || []).find(t => t.name === "simulate");
       state.sim.beads = !!sim && sim.options.some(o => o.name === "nbeads" && o.type);
       state.sim.thermo = state.sim.beads && sim.options.some(o => o.name === "thermo" && o.type);
+      // Leaving out the entropy of the other conformations needs a program that adds it
+      state.sim.sconf = state.sim.thermo && sim.options.some(o => o.name === "sconf" && o.type);
+      const nma = (listed.tasks || []).find(t => t.name === "nma");
+      $("#nma-sconf-box").hidden = !(nma && nma.options.some(o => o.name === "sconf" && o.type));
       simForm();
       // Constraints in the minimization need a program that has them
       const min = (listed.tasks || []).find(t => t.name === "minimize");

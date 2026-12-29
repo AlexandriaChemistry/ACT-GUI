@@ -160,6 +160,11 @@ _CHARGE_OPTIONS = ("qalg",)
 ## thermostat, the steps that are left out of the averages, the wall that
 ## keeps compounds together, the binding energy and the thermochemistry
 BEAD_OPTIONS = ("nbeads", "tau", "equil", "rwall", "kwall", "monomers", "thermo", "nquad")
+## The option of the thermochemistry, of the normal mode analysis and of a
+## simulation: whether the standard entropy includes the entropy of the other
+## conformations, the gas constant for each rotatable bond. The program adds
+## it unless it is told not to.
+CONFORMATION_OPTION = "sconf"
 
 ## The tasks by name
 TASKS: Dict[str, Task] = {task.name: task for task in (
@@ -179,7 +184,8 @@ TASKS: Dict[str, Task] = {task.name: task for task in (
          downloads=("c", "g")),
     Task(name="nma", command="nma",
          title="Normal mode analysis",
-         options=_CHARGE_OPTIONS + ("minalg", "maxiter", "toler", "linewidth"),
+         options=_CHARGE_OPTIONS + ("minalg", "maxiter", "toler", "linewidth",
+                                    CONFORMATION_OPTION),
          fixed={"ir": True, "json": True},
          outputs={"c": "minimized.pdb"},
          downloads=("c", "ir", "g"),
@@ -187,7 +193,8 @@ TASKS: Dict[str, Task] = {task.name: task for task in (
     Task(name="simulate", command="simulate",
          title="Molecular dynamics simulation",
          options=_CHARGE_OPTIONS + ("nsteps", "deltat", "temp", "nstener", "nstxout",
-                                    "seed", "minimize", "constrain") + BEAD_OPTIONS,
+                                    "seed", "minimize", "constrain") + BEAD_OPTIONS
+         + (CONFORMATION_OPTION,),
          # With the shells and the virtual sites in the trajectory and the
          # last structure, which the viewer of the page shows when asked
          fixed={"json": True, "ws": True},
@@ -331,7 +338,10 @@ def _bead_options(given: Dict[str, Any]) -> Dict[str, Any]:
     beads = options.get("nbeads", 0)
     if isinstance(beads, bool) or not isinstance(beads, int):
         raise RequestError("The number of beads must be a whole number")
-    for name in ("monomers", "thermo"):
+    if CONFORMATION_OPTION in options and options.get("thermo") is not True:
+        raise RequestError("The entropy of the conformations is part of the thermochemistry: "
+                           "ask for the thermochemistry as well")
+    for name in ("monomers", "thermo", CONFORMATION_OPTION):
         if name in options and not isinstance(options[name], bool):
             raise RequestError("Option '%s' must be true or false" % name)
     for name in ("equil", "nquad"):
@@ -686,6 +696,8 @@ def build_request(task: Task, request: Mapping[str, Any], settings: Settings,
         chosen = _shell_options(chosen)
     elif task.name == "simulate":
         chosen = _bead_options(chosen)
+    elif CONFORMATION_OPTION in chosen and not isinstance(chosen[CONFORMATION_OPTION], bool):
+        raise RequestError("Option '%s' must be true or false" % CONFORMATION_OPTION)
     number = 1
     if task.parallel:
         # The processes, the individuals, and an optimizer that can do with them
