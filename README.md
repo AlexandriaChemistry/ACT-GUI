@@ -483,6 +483,10 @@ download.
 
 Not there yet: the server for several users.
 
+The website of the Alexandria database (`act_gui/site/`) is a server of its
+own with pages for reading only, see "The website of the Alexandria
+database" below.
+
 The page uses [3Dmol.js](https://3dmol.org) (BSD-3-Clause, in
 `act_gui/static/vendor/`) to show molecules.
 
@@ -708,6 +712,116 @@ were put in your working directory stay there. Nothing is ever removed on
 the cluster: the directory of a job stays there until you remove it
 yourself.
 
+## The website of the Alexandria database
+
+`act_gui.site` is a second server in this package, for
+[virtualchemistry.org](https://virtualchemistry.org): the compounds of the
+Alexandria database with their measured and computed properties, the
+structures and the references. It has the look of ACT-GUI and none of its
+calculations: no uploads, no jobs, no clusters, no settings. The desktop
+program does not need it and does not start it.
+
+    act-gui-site --database /srv/alexandria/AlexandriaDB.dat \
+        --compounds $CONDA_PREFIX/share/act/COMPOUNDS \
+        --content /srv/VirtualChemistry/content \
+        --files /var/www/virtualchemistry \
+        --host-name virtualchemistry.org --behind-proxy
+
+The server listens on the local machine only, port 8500 unless `--port`
+says otherwise; on the host a web server in front of it takes the
+requests of the public (below). Leave `--host-name` and `--behind-proxy`
+out to look at the website on your own machine.
+
+What a visitor gets:
+
+- `/`, the search box, the size of the database and the news;
+- `/compounds`, the list of compounds, 25 on a page, with a search by
+  name, synonym, CAS number, formula, class and phase;
+- `/compound/NAME`, one address for each compound: what it is, its
+  structure in three dimensions, its values by phase with the sources next
+  to each other, the picture of the simulated spectrum and the references.
+  The page is complete without JavaScript;
+- `/search`, compounds with measured values in ranges that the visitor
+  gives: names, not values;
+- `/correlation`, one property or source against another. The plot is
+  drawn on the server and sent as a picture, with the number of compounds,
+  the correlation coefficient, the RMSD and the mean deviation. The values
+  and the names of the compounds are not sent;
+- `/properties`, `/forcefields` and `/about/NAME`, the properties that the
+  database has and the text pages.
+
+The addresses of the earlier website in PHP (`molecule.php?filename=...`,
+`moldb.php` and the others) lead to the new pages.
+
+### The database stays on the server
+
+The database is given out a few rows at a time, never as a whole:
+
+- The file is opened for reading only and is read through
+  `act_gui/site/database.py`, with every word of a visitor as a parameter
+  of a statement, never as part of it.
+- A list is a page of 25 compounds. No address returns a table, a search
+  result with values, the points of a plot or the file, and nothing in an
+  address changes the size of a page.
+- Only sources and classes that the database marks for the website
+  (`website = 1`) are shown, counted or searched.
+- One address can ask for 120 pages and 20 plots in a minute (`requests_per_minute`
+  and `plots_per_minute` of `SiteSettings`). `robots.txt` asks programs to
+  wait ten seconds between pages and to leave the search and the
+  correlation tool alone. This makes reading out the database page by page
+  slow and visible in the log of the web server; it cannot make it
+  impossible, since each value is on the page of its compound.
+- Of the directory given with `--files` only the directories `ff`, `papers`
+  and `images` can be fetched. **Keep the database file out of every
+  directory that a web server gives out.** The server does not start when
+  the file is in one of those three.
+
+### Behind Apache
+
+The server is made to run behind a web server that has the certificate.
+With Apache on Ubuntu (`a2enmod proxy proxy_http`):
+
+    <VirtualHost *:443>
+        ServerName virtualchemistry.org
+        # ... the certificate, as now ...
+        ProxyPreserveHost On
+        ProxyPass        / http://127.0.0.1:8500/
+        ProxyPassReverse / http://127.0.0.1:8500/
+    </VirtualHost>
+
+Apache adds the address of the visitor to the header `X-Forwarded-For`;
+with `--behind-proxy` the limit on requests counts by the last address in
+that header, which is the one that Apache wrote. Without the option every
+visitor would count as Apache itself. Do not give the option when the
+server can be reached without the proxy. Run the server as a user of its
+own that can read the database and nothing that it should not, for
+instance as a systemd service.
+
+### The text of the website
+
+The directory given with `--content` holds the text, which is in the
+repository VirtualChemistry and not here:
+
+    content/
+      site.json         {"about": ["introduction", "people", ...]}, the order of the pages
+      news.html         the news, newest first, each item starting with <h3>
+      pages/NAME.html   a text page, shown at /about/NAME
+
+A page is HTML for the inside of the page, without styles or scripts
+(the pages are sent with a content security policy that would not run
+them). A first line `<!-- title: The title -->` gives the title.
+`{{ref:Key}}` becomes the number of the paper with that key in the table
+`reference` of the database, and the list of the papers comes at
+`{{references}}` or at the end. The page `introduction` is shown on the
+home page as well, and `forcefields` is the page `/forcefields`.
+
+The structures are `NAME.sdf` in the directories given with `--compounds`
+(more than one can be given, the first that has the file is used), the
+pictures of the spectra `NAME.png` in the directory given with `--spectra`.
+
+Not there: calculations for visitors. They need sessions, limits and a
+review of the security of their own, see the plan in issue 90.
+
 ## Tests
 
     python -m unittest discover -s tests -t .
@@ -725,6 +839,10 @@ does not send statistics of its use to plausible.io. With `ACT_TESTDATA` set to 
 run as well. The tests with the real program use the default force field,
 see below, or else `forcefields/ACS-pg1.xml` of `ACT_TESTDATA`, and are
 skipped without either.
+
+The tests of the website (`tests/test_site_*.py`, and `tests/e2e/test_site.py`
+in Firefox) write a small database of their own with made-up values. No
+test reads the Alexandria database.
 
 ## The atom types and virtual sites of the generator
 
