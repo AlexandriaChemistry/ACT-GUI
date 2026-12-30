@@ -101,6 +101,7 @@
 
         <div class="body panel" id="tab-modes" hidden>
           <div class="row"><button class="btn primary" id="run-nma" type="button" disabled>Run normal mode analysis</button>
+            <label class="check" id="nma-sconf-box" hidden title="The normal modes are those of one minimum of the energy. For the other conformations of a flexible compound the gas constant, 8.314 J/mol K, is added to the standard entropy for each rotatable bond: a single bond outside a ring between two atoms that both have other heavy atoms, not next to a triple bond, not the C–N bond of an amide and not the axis of a symmetric group such as CF3 or tert-butyl."><input type="checkbox" id="nma-sconf" checked> Add the entropy of the other conformations</label>
             <span class="spacer"></span><span class="pill" id="nma-pill" hidden></span></div>
           <div><div class="row"><h3>Infrared spectrum</h3><span class="spacer"></span>
               <button class="btn small toggle" id="ir-flip" type="button" aria-pressed="false" title="Draw the wavenumbers from high to low, as in measured spectra">Reverse axis</button>
@@ -110,7 +111,7 @@
             <p class="muted fine">Click a line under the spectrum or a row in the table to see the vibration.</p></div>
           <div class="cols modes">
             <div><h3 class="mb8">Modes</h3><div class="scroll maxh250"><table class="data" id="modetable"></table></div></div>
-            <div><h3 class="mb8" id="thermo-title">Thermochemistry</h3><div class="xscroll"><table class="data" id="thermo"></table></div></div>
+            <div><h3 class="mb8" id="thermo-title">Thermochemistry</h3><div class="xscroll"><table class="data" id="thermo"></table></div><p class="muted fine" id="thermo-note"></p></div>
           </div>
         </div>
 
@@ -129,6 +130,7 @@
             <div class="field" id="rwall-field" hidden><label for="rwall">Wall radius (nm)</label><input type="number" id="rwall" value="0" min="0" max="10" step="0.1" title="A wall on the distance between the centers of mass of the compounds keeps them together. Zero for no wall."></div>
             <div class="field" id="monomers-field" hidden><span class="lab">Binding energy</span><label class="check"><input type="checkbox" id="monomers"> Simulate each compound alone as well</label></div>
             <div class="field" id="thermo-field" hidden><span class="lab">Thermochemistry</span><label class="check"><input type="checkbox" id="sim-thermo-on"> Energy, heat capacity, entropy and enthalpy of formation</label></div>
+            <div class="field" id="sconf-field" hidden><span class="lab">Rotatable bonds</span><label class="check" title="A short simulation stays near one minimum of the energy. For the other conformations of a flexible compound the gas constant, 8.314 J/mol K, is added to the standard entropy for each rotatable bond: a single bond outside a ring between two atoms that both have other heavy atoms, not next to a triple bond, not the C–N bond of an amide and not the axis of a symmetric group such as CF3 or tert-butyl."><input type="checkbox" id="sim-sconf" checked> Add the entropy of the other conformations</label></div>
           </div>
           <p class="muted fine" id="sim-note"></p>
           <div class="progress" aria-hidden="true"><i id="simbar"></i></div>

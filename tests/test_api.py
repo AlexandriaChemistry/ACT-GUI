@@ -51,13 +51,13 @@ def fake_program_info():
               option("toler", "real", 1e-6)]
     known = {
         "minimize": common + [option("constrain", "enum", "no", ("no", "bonds", "angles"))],
-        "nma": common + [option("linewidth", "real", 24)],
+        "nma": common + [option("linewidth", "real", 24), option("sconf", "bool", True)],
         "gentop": [option("qalg", "string")],
         "simulate": [option("qalg", "string"), option("nsteps", "int", 0),
                      option("temp", "real", 0), option("nbeads", "int", 0),
                      option("rwall", "real", 0), option("monomers", "bool", False),
                      option("thermo", "bool", False), option("nquad", "int", 4),
-                     written("hist", "distance.xvg")],
+                     option("sconf", "bool", True), written("hist", "distance.xvg")],
         "train_ff": [written("g", "train_ff.log"), written("sensout", "sensitivity.json"),
                      written("gpout", "genepool.csv"), written("o", "ff_train.xml")],
     }
@@ -378,6 +378,14 @@ class ApiTest(unittest.TestCase):
         call = self.run.calls[1]
         self.assertIs(True, call["options"]["thermo"])
         self.assertEqual(2, call["options"]["nquad"])
+        # The program adds the entropy of the other conformations unless told not to
+        self.assertNotIn("sconf", call["options"])
+        answer = self.client.post("/api/jobs", headers=self.headers, json={
+            "task": "simulate", "molecule": {"smiles": "CCCCO"},
+            "options": {"nsteps": 100, "temp": 300, "nbeads": 1, "thermo": True, "sconf": False}})
+        self.assertEqual(200, answer.status_code, answer.text)
+        self.wait(answer.json()["id"])
+        self.assertIs(False, self.run.calls[2]["options"]["sconf"])
         # At constant energy no beads are given and no distribution is asked for
         for options in ({"nsteps": 100, "temp": 300}, {"nsteps": 100, "temp": 300, "nbeads": 0}):
             answer = self.client.post("/api/jobs", headers=self.headers, json={
@@ -411,6 +419,24 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(self.settings.uploads_dir / (molecule + ".sdf"), options["f"])
         self.assertEqual(self.settings.uploads_dir / (forcefield + ".xml"), options["ff"])
         self.assertIs(True, options["ir"])
+        self.assertNotIn("sconf", options)
+
+    def test_entropy_of_the_conformations(self):
+        """!
+        @brief The normal mode analysis can leave out the entropy of the
+        other conformations, the gas constant for each rotatable bond.
+        """
+        for given in (False, True):
+            answer = self.client.post("/api/jobs", headers=self.headers, json={
+                "task": "nma", "molecule": {"smiles": "CCCCO"}, "options": {"sconf": given}})
+            self.assertEqual(200, answer.status_code, answer.text)
+            self.wait(answer.json()["id"])
+            self.assertIs(given, self.run.calls[-1]["options"]["sconf"])
+        tasks = {t["name"]: t for t in self.client.get("/api/tasks",
+                                                       headers=self.headers).json()["tasks"]}
+        for name in ("nma", "simulate"):
+            option = [o for o in tasks[name]["options"] if o["name"] == "sconf"]
+            self.assertEqual("bool", option[0]["type"], name)
 
     def test_requests_that_are_refused(self):
         """!
@@ -459,6 +485,15 @@ class ApiTest(unittest.TestCase):
              "options": {"nbeads": 8, "temp": 300, "thermo": True, "monomers": True}},
             {"task": "simulate", "molecule": smiles,
              "options": {"nbeads": 8, "temp": 300, "thermo": "yes"}},
+            # The entropy of the conformations: true or false, and in a
+            # simulation part of the thermochemistry
+            {"task": "nma", "molecule": smiles, "options": {"sconf": "no"}},
+            {"task": "nma", "molecule": smiles, "options": {"sconf": 0}},
+            {"task": "simulate", "molecule": smiles,
+             "options": {"nbeads": 8, "temp": 300, "thermo": True, "sconf": "no"}},
+            {"task": "simulate", "molecule": smiles,
+             "options": {"nbeads": 8, "temp": 300, "sconf": False}},
+            {"task": "simulate", "molecule": smiles, "options": {"temp": 300, "sconf": False}},
             {"task": "simulate", "molecule": smiles,
              "options": {"nbeads": 8, "temp": 300, "constrain": "h-bonds"}},
             {"task": "simulate", "molecule": smiles,
