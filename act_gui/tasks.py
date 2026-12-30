@@ -408,17 +408,20 @@ def _calculation(value: Any, uploads: UploadStore) -> str:
         raise RequestError(str(exc)) from exc
 
 
-def _potential(value: Any, uploads: UploadStore) -> Tuple[Path, str]:
+def _potential(value: Any, uploads: UploadStore) -> Tuple[Path, str, Optional[Dict[str, Any]]]:
     """!
     @brief The compound of which the electrostatic potential is asked for,
     as gentop reads it from a molprop file.
     @param value   The object "potential" of the request: "molprop" with
     the upload of the molprop file and "compound" with the name of the
-    compound in a selection file.
+    compound in a selection file. With "point", the place of one of the
+    points of the quantum chemistry, that point is told about, of the
+    calculation with the data file "datafile" or else of the first one.
     @param uploads The uploaded files.
-    @return The molprop file and a selection file with the compound only.
-    @throws RequestError if the molprop file is not known or the name
-    cannot be that of one compound.
+    @return The molprop file, a selection file with the compound only and
+    the point to tell about, see esp.digest(), None for none.
+    @throws RequestError if the molprop file is not known, the name
+    cannot be that of one compound, or the point is no place.
     """
     if not isinstance(value, Mapping):
         raise RequestError("The request has no compound to show the potential of")
@@ -431,7 +434,19 @@ def _potential(value: Any, uploads: UploadStore) -> Tuple[Path, str]:
         raise RequestError("Give the name of the compound")
     if evaluation.MONOMER_SEPARATOR in name:
         raise RequestError("The electrostatic potential is that of one compound, not of a dimer")
-    return uploads.path(upload), "%s|Train\n" % name.strip()
+    mark = None
+    point, datafile = value.get("point"), value.get("datafile")
+    if point is not None:
+        if isinstance(point, bool) or not isinstance(point, int) or not 0 <= point < esp.MAX_POINTS:
+            raise RequestError("The point of the potential is its place among the points")
+        if datafile is not None and (not isinstance(datafile, str)
+                                     or not 0 < len(datafile) <= evaluation.MAX_NAME_LENGTH
+                                     or not datafile.isprintable()):
+            raise RequestError("The calculation of the point is told by its data file")
+        mark = {"point": point, "datafile": datafile}
+    elif datafile is not None:
+        raise RequestError("A calculation is only told for a point of the potential")
+    return uploads.path(upload), "%s|Train\n" % name.strip(), mark
 
 
 def _identifiers(value: Any) -> str:
@@ -681,8 +696,11 @@ def build_request(task: Task, request: Mapping[str, Any], settings: Settings,
 
     if POTENTIAL in task.needs:
         # gentop reads the compound from the molprop file, with its potential
-        options["charges"], selected = _potential(request.get(POTENTIAL), uploads)
+        options["charges"], selected, mark = _potential(request.get(POTENTIAL), uploads)
         inputs["sel"] = [InputFile("selection.dat", selected)]
+        if mark is not None:
+            # For the runner, not for gentop
+            options["mark"] = mark
 
     if SCAN in task.needs:
         try:

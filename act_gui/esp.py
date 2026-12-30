@@ -496,12 +496,15 @@ def _rounded(values: Sequence[float], digits: int) -> List[float]:
     return [round(value, digits) for value in values]
 
 
-def calculation(molecule: Mapping[str, Any], told: Mapping[str, Any]) -> Dict[str, Any]:
+def calculation(molecule: Mapping[str, Any], told: Mapping[str, Any],
+                mark: Optional[int] = None) -> Dict[str, Any]:
     """!
     @brief The surface with the potentials of one calculation.
     @param molecule The object "molecule" of the compound in the file of
     gentop -esp: its particles.
     @param told     The calculation in that file.
+    @param mark     The place of a point of the quantum chemistry to tell
+    about, None for none.
     @return What the browser draws: "datafile", "method" and "basisset" of
     the calculation, "atoms" with the element and x, y and z in Angstrom of
     each atom, "points" with the number of points, "unit" of the
@@ -511,8 +514,11 @@ def calculation(molecule: Mapping[str, Any], told: Mapping[str, Any]) -> Dict[st
     "vertices" (x, y and z of each corner after each other, in Angstrom),
     "normals" (the same for the direction out of the surface), "faces" (the
     numbers of the corners of each triangle after each other), and "qm"
-    and "act" with the potential at each corner.
-    @throws EspError if the file does not describe the calculation.
+    and "act" with the potential at each corner. With a point to tell
+    about also "marked": its "index", x, y and z in Angstrom, and "qm" and
+    "act" with the two potentials at the point itself.
+    @throws EspError if the file does not describe the calculation, or it
+    does not have the point.
     """
     particles = molecule.get("particles") if isinstance(molecule, Mapping) else None
     coordinates = told.get("coordinates") if isinstance(told, Mapping) else None
@@ -565,26 +571,39 @@ def calculation(molecule: Mapping[str, Any], told: Mapping[str, Any]) -> Dict[st
             and math.isfinite(value) else None
 
     unit = potential.get("unit")
-    return {"datafile": str(told.get("datafile") or ""), "method": str(told.get("method") or ""),
-            "basisset": str(told.get("basisset") or ""), "atoms": atoms, "points": len(points),
-            "unit": unit if isinstance(unit, str) else "", "rmsd": number("rmsd"),
-            "mse": number("mse"), "level": round(here, 3),
-            "surface": {"vertices": _rounded([c for vertex in made["vertices"] for c in vertex], 3),
-                        "normals": _rounded([c for normal in made["normals"] for c in normal], 3),
-                        "faces": [n for face in made["faces"] for n in face],
-                        "qm": [float("%.4g" % value) for value in on_surface[0]],
-                        "act": [float("%.4g" % value) for value in on_surface[1]]}}
+    drawn = {"datafile": str(told.get("datafile") or ""), "method": str(told.get("method") or ""),
+             "basisset": str(told.get("basisset") or ""), "atoms": atoms, "points": len(points),
+             "unit": unit if isinstance(unit, str) else "", "rmsd": number("rmsd"),
+             "mse": number("mse"), "level": round(here, 3),
+             "surface": {"vertices": _rounded([c for vertex in made["vertices"] for c in vertex], 3),
+                         "normals": _rounded([c for normal in made["normals"] for c in normal], 3),
+                         "faces": [n for face in made["faces"] for n in face],
+                         "qm": [float("%.4g" % value) for value in on_surface[0]],
+                         "act": [float("%.4g" % value) for value in on_surface[1]]}}
+    if mark is not None:
+        if isinstance(mark, bool) or not isinstance(mark, int) or not 0 <= mark < len(points):
+            raise EspError("The calculation has %d points of the potential, there is no point %s"
+                           % (len(points), mark))
+        x, y, z = points[mark]
+        drawn["marked"] = {"index": mark, "x": round(x, 4), "y": round(y, 4), "z": round(z, 4),
+                           "qm": float("%.6g" % reference[mark]),
+                           "act": float("%.6g" % forcefield[mark])}
+    return drawn
 
 
-def digest(data: Any) -> Dict[str, Any]:
+def digest(data: Any, mark: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """!
     @brief What the browser draws of the file of gentop -esp.
     @param data The content of the file.
+    @param mark A point of the quantum chemistry to tell about, None for
+    none: "point" with its place among the points of a calculation, and
+    "datafile" with the data file of that calculation, the first one of
+    the compound if None.
     @return "name" with the name of the compound and "calculations" with
     the surface and the potentials of each of its calculations that has a
     potential, see calculation().
-    @throws EspError if the file does not describe a compound, or the
-    compound has no potential.
+    @throws EspError if the file does not describe a compound, the
+    compound has no potential, or it does not have the point.
     """
     listed = data.get("esp", {}).get("molecules") if isinstance(data, Mapping) \
         and isinstance(data.get("esp"), Mapping) else None
@@ -595,8 +614,19 @@ def digest(data: Any) -> Dict[str, Any]:
     calculations = compound.get("calculations")
     if not isinstance(molecule, Mapping) or not isinstance(calculations, list) or not calculations:
         raise EspError("The molprop file has no electrostatic potential for this compound")
+    which = None
+    if mark is not None:
+        datafile = mark.get("datafile")
+        which = next((number for number, told in enumerate(calculations)
+                      if datafile is None
+                      or (isinstance(told, Mapping) and told.get("datafile") == datafile)), None)
+        if which is None:
+            raise EspError("The compound has no potential of the calculation %s" % (datafile,))
     return {"name": str(molecule.get("name") or ""),
-            "calculations": [calculation(molecule, told) for told in calculations]}
+            "calculations": [calculation(molecule, told,
+                                         mark["point"] if mark is not None and number == which
+                                         else None)
+                             for number, told in enumerate(calculations)]}
 
 
 def run_potential(run: Callable[..., Any], command: str, *, workdir: Any,
@@ -610,11 +640,13 @@ def run_potential(run: Callable[..., Any], command: str, *, workdir: Any,
     @param timeout The time limit of the command.
     @param stop    The event that stops the job.
     @param options The options of gentop: the molprop file, the compound,
-    the force field and the file for the potential.
+    the force field and the file for the potential. "mark" is not for
+    gentop: a point to tell about, see digest(), None for none.
     @return The result of gentop, with as its data what digest() makes of
     the file with the potential.
     @throws EspError if there is no potential to show.
     """
+    mark = options.pop("mark", None)
     result = run(command, workdir=workdir, timeout=timeout, stop=stop, **options)
     name = options.get("esp")
     path = Path(name) if isinstance(name, (str, os.PathLike)) else Path(ESP_FILE)
@@ -625,4 +657,4 @@ def run_potential(run: Callable[..., Any], command: str, *, workdir: Any,
             data = json.load(handle)
     except (OSError, ValueError) as exc:
         raise EspError("The program wrote no potential for the compound") from exc
-    return SimpleNamespace(data=digest(data), files=result.files)
+    return SimpleNamespace(data=digest(data, mark), files=result.files)

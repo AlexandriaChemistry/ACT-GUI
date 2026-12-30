@@ -79,6 +79,34 @@ RESULT = {"molecules": {
           "interaction_energies": {"calculation-0100": {"INTERACTION": {"QM": -9, "ACT": -8}}}}}}
 
 
+## A result of train_ff for single compounds, as a version does that tells
+## the calculation of each potential energy and where the points of the
+## electrostatic potential of each compound are in the file of -espcorr
+SINGLE = {"molecules": {
+    "0": {"name": "ethanol", "dataset": "Train", "interaction_energies": None,
+          "potential_energies": {
+              "calculation-ethanol-1.log": {"EPOT": {"QM": -100, "ACT": -98.5},
+                                            "program": "Gaussian", "method": "B3LYP",
+                                            "basisset": "aug-cc-pVTZ"},
+              "calculation-ethanol-2.log": {"EPOT": {"QM": -90, "ACT": "x"}},
+              "calculation-ethanol-3.log": {"EPOT": {"QM": -80, "ACT": -81}}},
+          "esp": [{"datafile": "ethanol-1.log", "method": "B3LYP", "basisset": "aug-cc-pVTZ",
+                   "qtype": "ACM", "points": 831, "first": 663,
+                   "rmsd": {"value": 21.6, "unit": "kJ/mol e"}}]},
+    "1": {"name": "water", "dataset": "Test",
+          "esp": [{"datafile": "water.log", "qtype": "ACM", "points": 500, "first": 0}]},
+    "2": {"name": "methanol", "dataset": "Train",
+          "potential_energies": {"calculation-methanol.log": {"EPOT": {"QM": -50, "ACT": -52}}},
+          "esp": [{"datafile": "methanol.log", "qtype": "ACM", "points": 663, "first": 0},
+                  # Another series of the file, which the page does not show
+                  {"datafile": "methanol.log", "qtype": "ESP", "points": 663, "first": 0}]},
+    "3": {"name": "argon", "dataset": "Train"},
+    # A dimer with both energies for a calculation
+    "4": {"name": "water#water", "dataset": "Test",
+          "interaction_energies": {"calculation-ww.log": {"INTERACTION": {"QM": -20, "ACT": -19}}},
+          "potential_energies": {"calculation-ww.log": {"EPOT": {"QM": -7, "ACT": -9}}}}}}
+
+
 class EvaluationTest(unittest.TestCase):
     """!
     @brief The options, the selection and the digest of the result.
@@ -150,9 +178,105 @@ class EvaluationTest(unittest.TestCase):
         # What is no number is left out
         self.assertEqual([-30], evaluation.points(RESULT, "COULOMB")["reference"])
         self.assertEqual([], evaluation.points(RESULT, "DISPERSION")["reference"])
-        for wrong in ("epotcorr", "", None, "INTERACTION.xvg", 3):
+        for wrong in ("espcorr", "EPOT", "", None, "INTERACTION.xvg", 3):
             with self.assertRaises(evaluation.EvaluationError, msg=repr(wrong)):
                 evaluation.points(RESULT, wrong)
+
+    def test_points_of_the_potential_energy(self):
+        """!
+        @brief The points of the potential energy of single compounds, each
+        with its compound, calculation and data set; none for a result
+        that does not tell the calculations.
+        """
+        points = evaluation.points(SINGLE, "epotcorr")
+        self.assertEqual({"term": "epotcorr", "truncated": False,
+                          "reference": [-100, -80, -50, -7], "forcefield": [-98.5, -81, -52, -9],
+                          "dataset": ["Train", "Train", "Train", "Test"], "compound": [0, 0, 2, 4],
+                          "calculation": ["calculation-ethanol-1.log", "calculation-ethanol-3.log",
+                                          "calculation-methanol.log", "calculation-ww.log"]},
+                         points)
+        # The interaction energies stay what they were
+        self.assertEqual([-20], evaluation.points(SINGLE, "INTERACTION")["reference"])
+        # A result of a program that does not tell them
+        self.assertEqual([], evaluation.points(RESULT, "epotcorr")["reference"])
+        self.assertEqual([], evaluation.points({}, "epotcorr")["compound"])
+        most = evaluation.MAX_PLOT_POINTS
+        evaluation.MAX_PLOT_POINTS = 2
+        try:
+            cut = evaluation.points(SINGLE, "epotcorr")
+        finally:
+            evaluation.MAX_PLOT_POINTS = most
+        self.assertEqual((True, [-100, -80]), (cut["truncated"], cut["reference"]))
+
+    def test_one_calculation_with_its_potential_energy(self):
+        """!
+        @brief The potential energy of a calculation of a single compound,
+        and of a dimer after the terms of its interaction energy.
+        """
+        told = evaluation.calculation(SINGLE, 0, "calculation-ethanol-1.log")
+        self.assertEqual({"name": "ethanol", "dataset": "Train",
+                          "calculation": "calculation-ethanol-1.log", "datafile": "ethanol-1.log",
+                          "energies": [{"term": "EPOT", "reference": -100, "forcefield": -98.5,
+                                        "difference": 1.5}]}, told)
+        partial = evaluation.calculation(SINGLE, 0, "calculation-ethanol-2.log")["energies"]
+        self.assertEqual([{"term": "EPOT", "reference": -90, "forcefield": None,
+                           "difference": None}], partial)
+        both = evaluation.calculation(SINGLE, 4, "calculation-ww.log")["energies"]
+        self.assertEqual([("INTERACTION", 1), ("EPOT", -2)],
+                         [(e["term"], e["difference"]) for e in both])
+        for index, key in ((0, "calculation-methanol.log"), (1, "calculation-water.log"),
+                           (3, "calculation-argon.log"), (0, "ethanol-1.log")):
+            with self.assertRaises(evaluation.EvaluationError, msg=repr((index, key))):
+                evaluation.calculation(SINGLE, index, key)
+
+    def test_where_the_points_of_the_potential_are(self):
+        """!
+        @brief For each data set the calculations with an electrostatic
+        potential in the order of their points in the file with the
+        comparison, such that the compound of a point can be found.
+        """
+        told = evaluation.potentials(SINGLE)
+        self.assertFalse(told["truncated"])
+        self.assertEqual(["Test", "Train"], sorted(told["sets"]))
+        # In the order of the points, which is not that of the compounds here
+        self.assertEqual({"compound": [2, 0], "name": ["methanol", "ethanol"],
+                          "datafile": ["methanol.log", "ethanol-1.log"],
+                          "first": [0, 663], "points": [663, 831]}, told["sets"]["Train"])
+        self.assertEqual({"compound": [1], "name": ["water"], "datafile": ["water.log"],
+                          "first": [0], "points": [500]}, told["sets"]["Test"])
+        # A result that does not tell, or not well
+        for data in (RESULT, {}, None, "text", {"molecules": {"0": {"name": "x", "dataset": "Train",
+                                                                 "esp": "many"}}}):
+            self.assertEqual({"sets": {}, "truncated": False}, evaluation.potentials(data))
+
+        def one(**change):
+            entry = dict({"datafile": "a.log", "qtype": "ACM", "points": 10, "first": 0}, **change)
+            return {"molecules": {"0": {"name": "a", "dataset": "Train", "esp": [entry, 7]}}}
+        self.assertEqual([10], evaluation.potentials(one())["sets"]["Train"]["points"])
+        for change in ({"points": 0}, {"points": -3}, {"points": 2.5}, {"points": True},
+                       {"first": -1}, {"first": "0"}, {"first": None}, {"datafile": 7},
+                       {"qtype": "ESP"}):
+            self.assertEqual({}, evaluation.potentials(one(**change))["sets"], change)
+        # Without the name of the charges they are those of the force field
+        entry = {"datafile": "a.log", "points": 10, "first": 0}
+        older = {"molecules": {"0": {"name": "a", "dataset": "Train", "esp": [entry]}}}
+        self.assertEqual([0], evaluation.potentials(older)["sets"]["Train"]["first"])
+        # Points that two compounds claim cannot be told apart: nothing is told
+        twice = {"molecules": {
+            "0": {"name": "a", "dataset": "Train",
+                  "esp": [{"datafile": "a.log", "points": 10, "first": 0}]},
+            "1": {"name": "b", "dataset": "Train",
+                  "esp": [{"datafile": "b.log", "points": 10, "first": 9}]}}}
+        self.assertEqual({}, evaluation.potentials(twice)["sets"])
+        twice["molecules"]["1"]["esp"][0]["first"] = 10
+        self.assertEqual([0, 10], evaluation.potentials(twice)["sets"]["Train"]["first"])
+        most = evaluation.MAX_POTENTIALS
+        evaluation.MAX_POTENTIALS = 1
+        try:
+            cut = evaluation.potentials(twice)
+        finally:
+            evaluation.MAX_POTENTIALS = most
+        self.assertEqual((True, ["a"]), (cut["truncated"], cut["sets"]["Train"]["name"]))
 
     def test_one_calculation(self):
         """!

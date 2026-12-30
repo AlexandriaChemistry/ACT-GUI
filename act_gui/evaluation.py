@@ -106,6 +106,21 @@ DIMER_FILES: Dict[str, str] = {name: name + ".xvg" for name in (
     "INTERACTION", "COULOMB", "ALLELEC", "INDUCTION", "EXCHANGE", "DISPERSION", "EXCHIND",
     "EXCHDISP")}
 
+## Where the result of train_ff has the points of a comparison with the
+## calculation of each, by the name under which the comparison is fetched:
+## the object of the compound and the name of the term in it. These are the
+## terms of the interaction energy of dimers and the potential energy
+POINT_SOURCES: Dict[str, Tuple[str, str]] = dict(
+    {name: ("interaction_energies", name) for name in DIMER_FILES},
+    epotcorr=("potential_energies", "EPOT"))
+
+## The objects of a compound in the result of train_ff that have energies
+## of calculations, see POINT_SOURCES
+_ENERGY_BLOCKS: Tuple[str, ...] = ("interaction_energies", "potential_energies")
+
+## The most calculations with an electrostatic potential that are told to the browser
+MAX_POTENTIALS = 200000
+
 ## All files with a comparison that an evaluation can have
 PLOTS: Tuple[str, ...] = tuple(option for o in OBSERVABLES.values() for option in o.files) \
     + tuple(DIMER_FILES)
@@ -707,29 +722,33 @@ def _number(value: Any) -> Optional[float]:
 
 def points(data: Any, term: Any) -> Dict[str, Any]:
     """!
-    @brief The points of a term of the interaction energy of all compounds,
-    the reference against the force field, each with the compound, the
+    @brief The points of a comparison of energies of all compounds, the
+    reference against the force field, each with the compound, the
     calculation and the data set it belongs to, such that the page can
     tell which structure a point is.
     @param data The result of train_ff.
-    @param term The name of the term, one of DIMER_FILES.
+    @param term The name of the comparison, one of POINT_SOURCES: a term of
+    the interaction energy, or epotcorr for the potential energy.
     @return "term"; the lists "reference", "forcefield", "dataset",
     "compound" (the place in the list of digest()) and "calculation" of the
-    same length; "truncated" if there were more than MAX_PLOT_POINTS.
-    @throws EvaluationError if there is no such term.
+    same length; "truncated" if there were more than MAX_PLOT_POINTS. The
+    lists are empty for the result of a train_ff that does not tell the
+    calculations.
+    @throws EvaluationError if there is no such comparison.
     """
-    if not isinstance(term, str) or term not in DIMER_FILES:
+    if not isinstance(term, str) or term not in POINT_SOURCES:
         raise EvaluationError("There is no such energy term")
+    block, name = POINT_SOURCES[term]
     made: Dict[str, Any] = {"term": term, "truncated": False, "reference": [],
                             "forcefield": [], "dataset": [], "compound": [], "calculation": []}
     molecules = _molecules(data) if isinstance(data, Mapping) else []
     for index, molecule in enumerate(molecules):
-        energies = molecule.get("interaction_energies")
+        energies = molecule.get(block)
         if not isinstance(energies, Mapping):
             continue
         dataset = molecule.get("dataset", "")
         for key, terms in energies.items():
-            pair = terms.get(term) if isinstance(terms, Mapping) else None
+            pair = terms.get(name) if isinstance(terms, Mapping) else None
             if not isinstance(pair, Mapping):
                 continue
             reference, forcefield = _number(pair.get("QM")), _number(pair.get("ACT"))
@@ -750,7 +769,9 @@ def calculation(data: Any, index: Any, key: Any) -> Dict[str, Any]:
     """!
     @brief The energies of one calculation of a compound in the result of
     train_ff: for each term the reference, the force field and the
-    difference of the two.
+    difference of the two. These are the terms of the interaction energy
+    of a dimer and the potential energy (EPOT), as far as the result has
+    them for the calculation.
     @param data  The result of train_ff.
     @param index The place of the compound in the list that digest() made.
     @param key   The key of the calculation, calculation- and its data file.
@@ -766,20 +787,88 @@ def calculation(data: Any, index: Any, key: Any) -> Dict[str, Any]:
         raise EvaluationError("There is no such compound")
     matched = _CALCULATION.fullmatch(key) if isinstance(key, str) else None
     molecule = molecules[index]
-    energies = molecule.get("interaction_energies")
-    terms = energies.get(key) if matched and isinstance(energies, Mapping) else None
-    if not isinstance(terms, Mapping):
-        raise EvaluationError("The compound has no such calculation")
     listed = []
-    for term, pair in terms.items():
-        if not isinstance(pair, Mapping):
+    found = False
+    for block in _ENERGY_BLOCKS:
+        energies = molecule.get(block)
+        terms = energies.get(key) if matched and isinstance(energies, Mapping) else None
+        if not isinstance(terms, Mapping):
             continue
-        reference, forcefield = _number(pair.get("QM")), _number(pair.get("ACT"))
-        listed.append({"term": str(term), "reference": reference, "forcefield": forcefield,
-                       "difference": None if reference is None or forcefield is None
-                       else forcefield - reference})
+        found = True
+        for term, pair in terms.items():
+            if not isinstance(pair, Mapping):
+                continue
+            reference, forcefield = _number(pair.get("QM")), _number(pair.get("ACT"))
+            listed.append({"term": str(term), "reference": reference, "forcefield": forcefield,
+                           "difference": None if reference is None or forcefield is None
+                           else forcefield - reference})
+    if not found or matched is None:
+        raise EvaluationError("The compound has no such calculation")
     return {"name": molecule.get("name", ""), "dataset": molecule.get("dataset", ""),
             "calculation": key, "datafile": matched.group(1), "energies": listed}
+
+
+def _count(value: Any) -> Optional[int]:
+    """!
+    @brief A number of points in the result of train_ff.
+    @param value What is there.
+    @return The number, None if it is no whole number that is not negative.
+    """
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def potentials(data: Any) -> Dict[str, Any]:
+    """!
+    @brief Where the points of the electrostatic potential of each compound
+    are in the file with the comparison (train_ff -espcorr), such that the
+    page can tell which compound a point is of. The file has a series for
+    each data set, with the points of its compounds one after the other.
+    @param data The result of train_ff.
+    @return "sets": by the name of the data set the lists "compound" (the
+    place in the list of digest()), "name", "datafile", "first" (the place
+    of the first point of the calculation in the series) and "points" (how
+    many it has), of the same length and in the order of "first";
+    "truncated" if there were more than MAX_POTENTIALS calculations. No
+    sets for the result of a train_ff that does not tell where the points
+    are.
+    """
+    sets: Dict[str, Dict[str, List[Any]]] = {}
+    made: Dict[str, Any] = {"sets": sets, "truncated": False}
+    molecules = _molecules(data) if isinstance(data, Mapping) else []
+    found: List[Tuple[str, int, int, int, str, str]] = []
+    for index, molecule in enumerate(molecules):
+        listed = molecule.get("esp")
+        dataset, name = molecule.get("dataset", ""), molecule.get("name", "")
+        if not isinstance(listed, list) or not isinstance(dataset, str) or not isinstance(name, str):
+            continue
+        for told in listed:
+            if not isinstance(told, Mapping):
+                continue
+            first, count, datafile = _count(told.get("first")), _count(told.get("points")), \
+                told.get("datafile")
+            # The series of the file are those of the charges of the force field
+            if first is None or not count or not isinstance(datafile, str) \
+                    or told.get("qtype", "ACM") != "ACM":
+                continue
+            if len(found) >= MAX_POTENTIALS:
+                made["truncated"] = True
+                break
+            found.append((dataset, first, count, index, name, datafile))
+    for dataset, first, count, index, name, datafile in sorted(found):
+        kept = sets.setdefault(dataset, {"compound": [], "name": [], "datafile": [],
+                                         "first": [], "points": []})
+        # Points that belong to two calculations cannot be told apart
+        if kept["first"] and first < kept["first"][-1] + kept["points"][-1]:
+            sets.clear()
+            return made
+        kept["compound"].append(index)
+        kept["name"].append(name)
+        kept["datafile"].append(datafile)
+        kept["first"].append(first)
+        kept["points"].append(count)
+    return made
 
 
 def _atoms(experiment: Any, fragments: Any) -> List[Dict[str, Any]]:

@@ -93,7 +93,7 @@ const PLOT_NAMES = {
   dipolecorr: "Dipole", quadrupolecorr: "Quadrupole", alphacorr: "Polarizability", isopol: "Isotropic polarizability",
   anisopol: "Anisotropic polarizability", INTERACTION: "Interaction energy", COULOMB: "Electrostatics",
   ALLELEC: "Electrostatics and induction", INDUCTION: "Induction", EXCHANGE: "Exchange", DISPERSION: "Dispersion",
-  EXCHIND: "Exchange and induction", EXCHDISP: "Exchange and dispersion",
+  EXCHIND: "Exchange and induction", EXCHDISP: "Exchange and dispersion", EPOT: "Potential energy",
 };
 /** What the page calls the uses of a compound, and the order in which a click goes through them. */
 const SET_NAMES = { train: "Training", test: "Testing", ignore: "Not used" };
@@ -474,6 +474,58 @@ async function potential() {
   }
 }
 
+/**
+ * Show the electrostatic potential of the compound that a point of the
+ * comparison of the potential is of, with the force field that was
+ * compared, and mark the point.
+ * @param {string} option The plot.
+ * @param {number} series The series of the point in the plot.
+ * @param {number} id     The place of the point in the series of its data set in the file of the comparison.
+ */
+async function potentialOfPoint(option, series, id) {
+  const ev = state.ev, data = ev && ev.sets[option];
+  // The first series of the plot is the line where both are equal
+  const set = data && data.potentials ? data.potentials[data.legends[series - 1]] : null;
+  if (!set || potentialBusy) return;
+  // The last calculation that starts at or before the point
+  let at = 0, high = set.first.length - 1;
+  while (at < high) {
+    const middle = (at + high + 1) >> 1;
+    if (set.first[middle] <= id) at = middle; else high = middle - 1;
+  }
+  if (!(set.first[at] <= id && id < set.first[at] + set.points[at])) return;
+  const name = set.name[at];
+  ev.marked = { option, series, id };
+  markPoint("evplot", { series, id });
+  if (!state.file) { alertBox(`This point is of ${name}. Open the molprop file of this comparison to see its potential.`); return; }
+  if (!ev.forcefield) {
+    alertBox(`This point is of ${name}. The force field of this comparison is not known to the page, so its potential cannot be computed here. ` +
+      "The button Electrostatic potential in the details of the compound shows it with the force field that is chosen.");
+    return;
+  }
+  potentialBusy = true;
+  pill("ev-plotpill", `Computing the potential of ${name}…`);
+  try {
+    const job = await runTask({ task: "mp_esp", forcefield: ev.forcefield,
+                                potential: { molprop: state.file.file, compound: name, datafile: set.datafile[at], point: id - set.first[at] } });
+    pill("ev-plotpill", "");
+    if (state.ev !== ev) return;
+    showPotential(job.result, name, ev.task === "train" ? "that was trained" : "of the comparison");
+    // The point of the file that is open should be the one of the plot
+    const drawn = data.sets[series - 1], k = drawn && drawn.ids ? drawn.ids.indexOf(id) : -1;
+    const marked = (job.result.calculations.find(c => c.marked) || {}).marked;
+    if (marked && k >= 0 && Math.abs(marked.qm - drawn.x[k]) > 1e-3 * Math.abs(drawn.x[k]) + 1e-2) {
+      toast("The point of the molprop file that is open has another potential than the point of the plot: is it the file of this comparison?");
+    }
+  } catch (e) {
+    const stopped = e.message === "The calculation was stopped";
+    pill("ev-plotpill", stopped ? "" : "Failed", "bad");
+    if (!stopped) alertBox(`The electrostatic potential of ${name} could not be made. ` + e.message);
+  } finally {
+    potentialBusy = false;
+  }
+}
+
 /** Show the result of the validation. */
 function validation() {
   const result = state.data.validation, list = $("#mpw-vlist");
@@ -558,7 +610,8 @@ function weightFields() {
  */
 function parseSets(text) {
   const out = { xlabel: "", legends: [], sets: [] };
-  let current = { x: [], y: [] };
+  // ids has the place of each point among the lines of its series
+  let current = { x: [], y: [], ids: [] }, place = 0;
   for (const raw of text.split("\n")) {
     const line = raw.trim();
     if (!line || line[0] === "#") continue;
@@ -568,10 +621,12 @@ function parseSets(text) {
       if (legend) out.legends.push(legend[1]);
     } else if (line[0] === "&") {
       out.sets.push(current);
-      current = { x: [], y: [] };
+      current = { x: [], y: [], ids: [] };
+      place = 0;
     } else {
       const [x, y] = line.split(/\s+/).map(Number);
-      if (isFinite(x) && isFinite(y)) { current.x.push(x); current.y.push(y); }
+      if (isFinite(x) && isFinite(y)) { current.x.push(x); current.y.push(y); current.ids.push(place); }
+      place += 1;
     }
   }
   if (current.x.length) out.sets.push(current);
@@ -589,15 +644,19 @@ const DATASETS = ["Train", "Test", "Ignore"];
  */
 const describedObservable = name => state.observables.find(o => o.name === name);
 
+/** The plot of the potential energy, and that of the electrostatic potential. */
+const EPOT_PLOT = "epotcorr", ESP_PLOT = "espcorr";
+
 /**
- * Whether a plot is of a term of the interaction energy, of which every point has its structure.
+ * Whether a plot is of energies of which every point has its structure: a
+ * term of the interaction energy, or the potential energy.
  * @param {string} option The name of the plot.
  * @returns {boolean} True if it is.
  */
-const isEnergyTerm = option => state.observables.some(o => o.dimer && o.plots.includes(option));
+const isEnergyTerm = option => option === EPOT_PLOT || state.observables.some(o => o.dimer && o.plots.includes(option));
 
 /**
- * The points of a term of the interaction energy, by data set.
+ * The points of a term of the interaction energy or of the potential energy, by data set.
  * @param {object} points What /api/jobs/{id}/points/{term} gives.
  * @returns {object} xlabel, legends, for each set its x and y values and the places of its points, and the points.
  */
@@ -611,7 +670,7 @@ function pointSets(points) {
     const set = sets[names.indexOf(points.dataset[k])];
     set.x.push(x); set.y.push(points.forcefield[k]); set.ids.push(k);
   });
-  return { xlabel: `${points.term} (kJ/mol)`, legends: names, sets, points };
+  return { xlabel: `${points.term === EPOT_PLOT ? PLOT_NAMES[EPOT_PLOT] : points.term} (kJ/mol)`, legends: names, sets, points };
 }
 
 /** Draw the comparison that is chosen: the force field against the reference. */
@@ -627,10 +686,18 @@ async function comparisonPlot() {
         made = pointSets(await (await call(`/jobs/${ev.job}/points/${option}`)).json());
         if (!made.sets.length) made = null;
       }
-      ev.sets[option] = made || parseSets(await (await call(`/jobs/${ev.job}/files/${option}`)).text());
+      made = made || parseSets(await (await call(`/jobs/${ev.job}/files/${option}`)).text());
+      if (option === ESP_PLOT) {
+        // Which compound the points are of, if the result tells; else the plot as it is
+        try {
+          const told = await (await call(`/jobs/${ev.job}/potentials`)).json();
+          if (Object.keys(told.sets || {}).length) made.potentials = told.sets;
+        } catch (e) { /* the points cannot be clicked */ }
+      }
+      ev.sets[option] = made;
     } catch (e) { alertBox("The data could not be fetched. " + e.message); return; }
   }
-  const data = ev.sets[option], term = Boolean(data.points);
+  const data = ev.sets[option], term = Boolean(data.points), esp = Boolean(data.potentials);
   if (state.ev !== ev || $("#ev-plotsel").value !== option) return;
   const all = data.sets.flatMap(set => set.x.concat(set.y));
   const lim = limits(all.length ? all : [0, 1], 0.05);
@@ -644,17 +711,19 @@ async function comparisonPlot() {
     // Training and testing have the same colour everywhere
     const place = DATASETS.indexOf(name);
     series.push({ type: "points", x: set.x.filter(keep), y: set.y.filter(keep), ids: set.ids ? set.ids.filter(keep) : undefined,
-                  color: SET_COLOURS[(place < 0 ? i : place) % SET_COLOURS.length], name, pickable: term });
+                  color: SET_COLOURS[(place < 0 ? i : place) % SET_COLOURS.length], name,
+                  pickable: term || (esp && Boolean(data.potentials[name])) });
   });
   const name = PLOT_NAMES[option] || option;
   const marked = ev.marked && ev.marked.option === option ? { series: ev.marked.series, id: ev.marked.id } : null;
   plot("evplot", { label: `${name}: force field against reference`, xlim: lim, ylim: lim, height: 560, aspect: 1,
                    xlabel: "Reference: " + (data.xlabel || name), ylabel: "Force field", series, zoom: true, marked,
-                   onPoint: term ? (i, id) => showCalculation(option, i, id) : null });
+                   onPoint: term ? (i, id) => showCalculation(option, i, id) : esp ? (i, id) => potentialOfPoint(option, i, id) : null });
   const counts = data.sets.map((set, i) => `${set.x.length} ${data.legends[i] || "points"}`).join(", ");
   $("#ev-plotnote").textContent = `${counts}. The dashed line is where the force field equals the reference. ` +
     "Zoom with the wheel or with + and −, drag to move; Reset or a double click shows all points again." +
     (term ? " Click a point to see its structure and its energies." : "") +
+    (esp ? " Click a point to see the potential of its compound on a surface, with the point marked." : "") +
     (thinned ? ` Of each set at most ${MAX_POINTS} points are drawn; the PDF file and the data have all.` : "");
 }
 
@@ -675,7 +744,7 @@ const calcWidths = new Map();
 const calcMaking = new Set();
 
 /**
- * Show the structure and the energies of the point of a term of the interaction energy that was clicked.
+ * Show the structure and the energies of the point of a term of the interaction energy, or of the potential energy, that was clicked.
  * @param {string} option The term that is plotted.
  * @param {number} series The series of the point in the plot.
  * @param {number} id     The place of the point in the points of the term.
@@ -709,10 +778,15 @@ function calculationCard(told, option) {
   $("#ev-calcwhat").textContent = `${told.dataset}, calculation ${told.datafile}`;
   const table = $("#ev-calctab");
   table.textContent = "";
-  table.append(el("thead", {}, el("tr", {}, el("th", {}, "Term"), el("th", { class: "n" }, "SAPT"), el("th", { class: "n" }, "ACT"), el("th", { class: "n" }, "ACT − SAPT"))));
+  // The terms of the interaction energy are those of SAPT; the potential
+  // energy has another reference, and is shown for its own plot only
+  const epot = option === EPOT_PLOT, reference = epot ? "Reference" : "SAPT", plotted = epot ? "EPOT" : option;
+  const energies = told.energies.filter(e => (e.term === "EPOT") === epot);
+  table.append(el("thead", {}, el("tr", {}, el("th", {}, "Term"), el("th", { class: "n" }, reference), el("th", { class: "n" }, "ACT"), el("th", { class: "n" }, `ACT − ${reference}`))));
+  $("#ev-calcabout").textContent = `Energies in kJ/mol: the reference${reference === "SAPT" ? " (SAPT)" : " of the molprop file"} and the force field (ACT) for this structure, and their difference. The term that is plotted is in bold.`;
   const body = el("tbody"), value = v => (v === null || v === undefined ? "–" : num(v, 4));
-  for (const e of told.energies) {
-    body.append(el("tr", { class: e.term === option ? "plotted" : "" }, el("td", {}, PLOT_NAMES[e.term] || e.term),
+  for (const e of energies) {
+    body.append(el("tr", { class: e.term === plotted ? "plotted" : "" }, el("td", {}, PLOT_NAMES[e.term] || e.term),
       el("td", { class: "n" }, value(e.reference)), el("td", { class: "n" }, value(e.forcefield)), el("td", { class: "n" }, value(e.difference))));
   }
   table.append(body);
