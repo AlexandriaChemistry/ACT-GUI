@@ -26,9 +26,9 @@ import random
 import re
 import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
-from . import molfile
+from . import molfile, molindex
 
 
 class EvaluationError(ValueError):
@@ -903,13 +903,38 @@ def _atoms(experiment: Any, fragments: Any) -> List[Dict[str, Any]]:
     return atoms
 
 
+def _scan(path: "os.PathLike[str]", name: str) -> Iterator[Any]:
+    """!
+    @brief The compounds with a name in a molprop file that is read from
+    its start, piece by piece, such that a large file needs little memory.
+    @param path The molprop file.
+    @param name The name or the IUPAC name of the compounds.
+    @return The elements of the compounds with that name, one after another.
+    @throws ElementTree.ParseError if the file is not XML.
+    """
+    context = ElementTree.iterparse(os.fspath(path), events=("start", "end"))
+    root = None
+    for event, element in context:
+        if root is None and event == "start":
+            root = element
+        if event != "end" or element.tag != "molecule":
+            continue
+        info = element.find("molinfo")
+        if name in (element.get("molname"), info.get("iupac") if info is not None else None):
+            yield element
+        element.clear()
+        if root is not None:
+            root.clear()
+
+
 def _calculation(paths: Sequence["os.PathLike[str]"], name: str,
                  datafile: str) -> Tuple[Any, Any]:
     """!
     @brief A calculation in molprop files, found by the name or the IUPAC
     name of the compound and the data file of the calculation, as train_ff
-    names them. The files are read piece by piece, such that a large file
-    needs little memory.
+    names them. Of a file only the compounds with that name are read, see
+    molindex, and if that cannot be done the file is read piece by piece:
+    a large file needs little memory either way.
     @param paths    The molprop files.
     @param name     The name of the compound.
     @param datafile The data file of the calculation.
@@ -919,22 +944,11 @@ def _calculation(paths: Sequence["os.PathLike[str]"], name: str,
     """
     for path in paths:
         try:
-            context = ElementTree.iterparse(os.fspath(path), events=("start", "end"))
-            root = None
-            for event, element in context:
-                if root is None and event == "start":
-                    root = element
-                if event != "end" or element.tag != "molecule":
-                    continue
-                info = element.find("molinfo")
-                names = {element.get("molname"), info.get("iupac") if info is not None else None}
-                if name in names:
-                    for experiment in element.findall("experiment"):
-                        if experiment.get("datafile") == datafile:
-                            return element, experiment
-                element.clear()
-                if root is not None:
-                    root.clear()
+            found = molindex.molecules(path, name)
+            for element in found if found is not None else _scan(path, name):
+                for experiment in element.findall("experiment"):
+                    if experiment.get("datafile") == datafile:
+                        return element, experiment
         except (OSError, ElementTree.ParseError) as exc:
             raise EvaluationError("The molprop file cannot be read") from exc
     raise EvaluationError("The molprop file that is open has no calculation %s of %s"

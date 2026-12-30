@@ -687,7 +687,9 @@ def create_app(settings: Settings, run: Optional[Callable[..., Any]] = None,
             body = await request.json()
         except ValueError as exc:
             raise fail(400, "The request is not valid JSON") from exc
-        task, prepared = prepare(body)
+        # Not in the loop that answers all requests: a request can need a
+        # structure of a molprop file, which is large
+        task, prepared = await run_in_threadpool(prepare, body)
         if task.cluster_only:
             raise fail(400, "%s runs as a job on the cluster only" % task.title)
         # A scan runs the command once for each distance, as one job; the
