@@ -872,11 +872,13 @@ def create_app(settings: Settings, run: Optional[Callable[..., Any]] = None,
     @app.get("/api/jobs/{job_id}/points/{term}")
     def job_points(job_id: str, term: str) -> Dict[str, Any]:
         """!
-        @brief The points of a term of the interaction energy of all
-        compounds, each with its compound and calculation, such that the
-        page can show the structure of a point.
+        @brief The points of a comparison of energies of all compounds,
+        each with its compound and calculation, such that the page can
+        show the structure of a point.
         @param job_id The identifier of the calculation.
-        @param term   The term, such as INTERACTION or DISPERSION.
+        @param term   The comparison: a term of the interaction energy,
+        such as INTERACTION or DISPERSION, or epotcorr for the potential
+        energy.
         @return See evaluation.points().
         """
         data = whole_result(job_id)
@@ -884,6 +886,17 @@ def create_app(settings: Settings, run: Optional[Callable[..., Any]] = None,
             return evaluation.points(data, term)
         except evaluation.EvaluationError as exc:
             raise fail(404, str(exc)) from exc
+
+    @app.get("/api/jobs/{job_id}/potentials")
+    def job_potentials(job_id: str) -> Dict[str, Any]:
+        """!
+        @brief Where the points of the electrostatic potential of each
+        compound are in the file with the comparison, such that the page
+        can tell the compound of a point.
+        @param job_id The identifier of the calculation.
+        @return See evaluation.potentials().
+        """
+        return evaluation.potentials(whole_result(job_id))
 
     @app.get("/api/jobs/{job_id}/compounds/{index}/calculations/{key}")
     def job_calculation(job_id: str, index: int, key: str,

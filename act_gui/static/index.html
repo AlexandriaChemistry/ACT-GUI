@@ -567,7 +567,8 @@
       <div class="cols plot-left">
         <div class="body"><div class="stage square" id="esp-stage"><div class="gl" id="gl-esp"></div>
           <div class="legend" id="esp-legend"><span id="esp-low"></span><i></i><span id="esp-high"></span></div></div>
-          <p class="muted fine" id="esp-note"></p></div>
+          <p class="muted fine" id="esp-note"></p>
+          <p class="fine" id="esp-marked" hidden></p></div>
         <div class="body stack-s">
           <div class="row bottom">
             <div class="field"><label for="esp-range" id="esp-rangelab">Colours up to</label>
@@ -726,7 +727,7 @@
           <button class="btn small" id="ev-pdf" type="button" hidden>Save as PDF</button>
           <button class="btn small" id="ev-data" type="button">Save data</button></div>
         <div class="body"><div class="plot" id="evplot"></div>
-          <p class="muted fine" id="ev-plotnote"></p></div></div>
+          <p class="muted fine"><span class="pill" id="ev-plotpill" hidden></span> <span id="ev-plotnote"></span></p></div></div>
       <div class="card"><div class="head"><h2>Statistics</h2><span class="muted" id="ev-ncomp"></span><span class="muted" id="ev-source"></span><span class="spacer"></span>
           <button class="btn small" id="ev-log" type="button">Save log file</button></div>
         <div class="xscroll"><table class="data" id="ev-stats"></table></div>
@@ -747,7 +748,7 @@
             <span id="ev-xl-clouds"><i class="cloud neg"></i><i class="cloud pos"></i><span id="ev-xl-nclouds"></span></span></div></div>
           <p class="muted fine" id="ev-calcnote"></p></div>
         <div class="body"><div class="xscroll"><table class="data" id="ev-calctab"></table></div>
-          <p class="muted fine">Energies in kJ/mol: the reference (SAPT) and the force field (ACT) for this structure, and their difference. The term that is plotted is in bold.</p></div>
+          <p class="muted fine" id="ev-calcabout">Energies in kJ/mol: the reference (SAPT) and the force field (ACT) for this structure, and their difference. The term that is plotted is in bold.</p></div>
       </div>
     </div>
     <div class="card" id="ev-comp" hidden>

@@ -766,6 +766,91 @@ class RealProgramTest(unittest.TestCase):
         self.assertAlmostEqual(0.005, found["near"], delta=2e-4)
 
     @unittest.skipUnless(os.path.isdir(TESTDATA), "ACT_TESTDATA is not set")
+    def test_points_of_single_compounds(self):
+        """!
+        @brief After a comparison of the potential energy and the
+        electrostatic potential of single compounds every point can be
+        traced: a potential energy to its calculation with the structure,
+        and a point of the electrostatic potential to its compound, of
+        which gentop gives the same point with the same two potentials.
+        """
+        def send(directory, name, kind):
+            """Upload a file of the test data of ACT"""
+            answer = self.client.post("/api/uploads", params={"kind": kind, "name": name},
+                                      content=(Path(TESTDATA) / directory / name).read_bytes(),
+                                      headers=self.headers)
+            self.assertEqual(200, answer.status_code, answer.text)
+            return answer.json()["id"]
+        molprop = send("molprop", "testAlcohol.xml", "molprop")
+        forcefield = {"file": send("forcefields", "ACS-g1.xml", "forcefield")}
+        described = self.run_task({"task": "mp_describe", "molprop": {"file": molprop}})
+        job = self.run_task({"task": "evaluate", "forcefield": forcefield,
+                             "molprop": {"file": molprop, "described": described["id"]},
+                             "observables": ["esp", "epot"]})
+        self.assertEqual("finished", job["status"], job["error"])
+
+        def get(path, **params):
+            answer = self.client.get("/api/jobs/%s/%s" % (job["id"], path), params=params,
+                                     headers=self.headers)
+            self.assertEqual(200, answer.status_code, answer.text)
+            return answer
+        where = get("potentials").json()
+        if not where["sets"]:
+            self.skipTest("The program does not tell which compound a point is of")
+        self.assertEqual(["Train"], list(where["sets"]))
+        train = where["sets"]["Train"]
+        names = [c["name"] for c in job["result"]["compounds"]]
+        self.assertEqual(4, len(train["name"]))
+        self.assertEqual(sorted(names), sorted(train["name"]))
+        self.assertEqual([names[index] for index in train["compound"]], train["name"])
+        # The compounds follow each other in the series of the file
+        series = [[float(word) for word in line.split()] for line in get("files/espcorr").text.split("\n")
+                  if line and line[0] not in "@#&"]
+        self.assertEqual(0, train["first"][0])
+        for k in range(1, 4):
+            self.assertEqual(train["first"][k - 1] + train["points"][k - 1], train["first"][k])
+        self.assertEqual(len(series), train["first"][3] + train["points"][3])
+        # A point of the third compound: gentop finds the same one
+        which, place = 2, 100
+        reference, compared = series[train["first"][which] + place]
+        shown = self.run_task({"task": "mp_esp", "forcefield": forcefield,
+                               "potential": {"molprop": molprop, "compound": train["name"][which],
+                                             "datafile": train["datafile"][which], "point": place}})
+        self.assertEqual("finished", shown["status"], shown["error"])
+        self.assertEqual(train["name"][which], shown["result"]["name"])
+        found = shown["result"]["calculations"][0]
+        self.assertEqual(train["points"][which], found["points"])
+        self.assertEqual(train["datafile"][which], found["datafile"])
+        marked = found["marked"]
+        self.assertEqual(place, marked["index"])
+        self.assertNotAlmostEqual(reference, series[train["first"][which] + place + 1][0], places=3)
+        self.assertAlmostEqual(reference, marked["qm"], delta=1e-4 * abs(reference) + 1e-4)
+        self.assertAlmostEqual(compared, marked["act"], delta=1e-3 * abs(compared) + 1e-3)
+        # The point is around the compound, not in it
+        distance = min(sum((marked[axis] - atom[axis]) ** 2 for axis in "xyz") ** 0.5
+                       for atom in found["atoms"])
+        self.assertTrue(1.0 < distance < 5.0, distance)
+
+        # The potential energy, which this file has for one compound
+        points = get("points/epotcorr").json()
+        self.assertEqual(1, len(points["reference"]))
+        energies = [[float(word) for word in line.split()] for line in get("files/epotcorr").text.split("\n")
+                    if line and line[0] not in "@#&"]
+        self.assertAlmostEqual(energies[0][0], points["reference"][0], delta=1e-4 * abs(energies[0][0]))
+        self.assertAlmostEqual(energies[0][1], points["forcefield"][0], delta=1e-4 * abs(energies[0][1]))
+        self.assertEqual("1-butanol", names[points["compound"][0]])
+        told = get("compounds/%d/calculations/%s" % (points["compound"][0], points["calculation"][0]),
+                   molprop=molprop).json()
+        self.assertEqual("1-butanol", told["name"])
+        self.assertEqual([{"term": "EPOT", "reference": points["reference"][0],
+                           "forcefield": points["forcefield"][0],
+                           "difference": points["forcefield"][0] - points["reference"][0]}],
+                         told["energies"])
+        self.assertEqual("", told["structure_error"])
+        self.assertEqual(15, len(told["atoms"]))
+        self.assertEqual(4, [atom["element"] for atom in told["atoms"]].count("C"))
+
+    @unittest.skipUnless(os.path.isdir(TESTDATA), "ACT_TESTDATA is not set")
     def test_potential_of_a_compound(self):
         """!
         @brief The electrostatic potential of a compound of a molprop file

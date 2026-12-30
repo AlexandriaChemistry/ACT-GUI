@@ -285,7 +285,28 @@ an SDF file with the bonds of the molprop file and formal charges that add
 up to the charge of each compound, since they read a dimer of a
 molprop file only from a structure file. For a comparison that ran on the
 cluster the force field is not known to the page, and the boxes are not
-there. For a compound with several structures, such as a
+there.
+
+The points of the potential energy of single compounds can be clicked in
+the same way: the structure of the calculation, with the potential energy
+of the reference and of the force field. In the plot of the electrostatic
+potential a click on a point shows the potential of its compound on the
+surface described above, made with the force field that was compared or
+trained, with the point that was clicked as an orange sphere and the
+potentials of the quantum chemistry and of the force field at that point
+under it. This needs a version of ACT newer than 1.98, of which `train_ff`
+tells in its result in JSON the calculation of each potential energy
+(`potential_energies` of a compound) and where the points of each compound
+are in the file of `-espcorr` (`esp`: the first point and the number of
+points in the series of the data set); with an older one these plots are
+drawn as before and cannot be clicked. The point is looked up in the
+molprop file that is open, and the page says so when it has another
+potential there than in the plot. For a comparison on the cluster the
+page names the compound of the point, and the button *Electrostatic
+potential* in its details shows the potential with the force field that is
+chosen.
+
+For a compound with several structures, such as a
 dimer, a histogram shows which energies the reference and the force field
 have, for each term of the energy.
 

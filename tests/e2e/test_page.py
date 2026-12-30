@@ -2175,6 +2175,107 @@ class PageTest(unittest.TestCase):
         self.assertFalse(self.browser.find_element(By.ID, "mpw-esprow").is_displayed())
         self.assertEqual("", self.errors())
 
+    @unittest.skipUnless(os.path.isdir(TESTDATA), "ACT_TESTDATA is not set")
+    def test_8d_points_of_single_compounds(self):
+        """!
+        @brief In the comparison of the electrostatic potential a click on
+        a point shows the potential of its compound on a surface, with the
+        point marked, and in that of the potential energy the structure of
+        the calculation with its energies.
+        """
+        script = self.browser.execute_script
+        self.open_page()
+        self.click('#nav button[data-view="molprop"]')
+        self.browser.find_element(By.ID, "mpw-file").send_keys(
+            str(Path(TESTDATA) / "molprop" / "testAlcohol.xml"))
+        self.wait(lambda b: b.find_element(By.ID, "ev-card").is_displayed())
+        self.browser.find_element(By.ID, "ev-fffile").send_keys(
+            str(Path(TESTDATA) / "forcefields" / "ACS-g1.xml"))
+        # The potential first, then the energy, and nothing else
+        for box in self.browser.find_elements(By.CSS_SELECTOR, "#ev-observables input[type=checkbox]"):
+            if box.is_selected():
+                box.click()
+        self.click('#ev-observables input[data-name="esp"]')
+        self.click('#ev-observables input[data-name="epot"]')
+        self.click("#run-ev")
+        self.wait(lambda b: b.find_element(By.ID, "ev-pill").text in ("Done", "Failed"), 120)
+        self.assertEqual("", self.errors())
+        plots = Select(self.browser.find_element(By.ID, "ev-plotsel"))
+        self.assertEqual(["espcorr", "epotcorr"], [o.get_attribute("value") for o in plots.options])
+        self.wait(lambda b: len(b.find_elements(By.CSS_SELECTOR, "#evplot svg path")) >= 2)
+        if "Click a point" not in self.text("#ev-plotnote"):
+            self.skipTest("The program does not tell which compound a point is of")
+        self.assertIn("3638 Train", self.text("#ev-plotnote"))
+        self.assertIn("potential of its compound on a surface", self.text("#ev-plotnote"))
+
+        def click_point(number):
+            """Click the point that is drawn as the so-maniest"""
+            script("document.getElementById('evplot').scrollIntoView({ block: 'center' })")
+            place = script("""
+                const svg = document.querySelector('#evplot svg'), box = svg.getBoundingClientRect();
+                const scale = box.width / svg.viewBox.baseVal.width;
+                const path = [...svg.querySelectorAll('g path')].filter(p => p.getAttribute('stroke-linecap') === 'round')[0];
+                const points = path.getAttribute('d').slice(1).split('M').map(d => d.split('h')[0].trim().split(' ').map(Number));
+                const [x, y] = points[arguments[0]];
+                return [x * scale - box.width / 2, y * scale - box.height / 2, points.length];""", number)
+            svg = self.browser.find_element(By.CSS_SELECTOR, "#evplot svg")
+            ActionChains(self.browser).move_to_element_with_offset(
+                svg, int(round(place[0])), int(round(place[1]))).click().perform()
+            return place[2]
+
+        # The compounds are in the order of the file: 1-butanol has the first points
+        self.assertEqual(3638, click_point(0))
+        card = self.browser.find_element(By.ID, "esp-card")
+        self.wait(lambda b: card.is_displayed() or self.errors(), 120)
+        self.assertEqual("", self.errors())
+        # The point of the molprop file is the one of the plot
+        self.assertNotIn("another potential", self.text("#toast"))
+        name = self.text("#esp-name")
+        self.assertTrue(name.startswith("Electrostatic potential of "), name)
+        self.assertIn("force field of the comparison", self.text("#esp-what"))
+        stage = self.browser.find_element(By.ID, "esp-stage")
+        self.wait(lambda b: int(stage.get_attribute("data-corners") or 0) > 1000)
+        told = self.text("#esp-marked")
+        self.assertRegex(told, r"^The orange sphere is point \d+ of the \d+: quantum chemistry "
+                               r"[−\d.]+, force field [−\d.]+, difference [−\d.]+ kJ/mol e\.$")
+        marked = int(stage.get_attribute("data-marked"))
+        self.assertEqual(marked + 1, int(told.split()[5]))
+        self.assertEqual(1, len(self.browser.find_elements(By.CSS_SELECTOR, "#evplot circle.marked")))
+        script("document.getElementById('esp-card').scrollIntoView({ block: 'center' })")
+        self.shot("23-potential-of-a-point")
+        # A point of another compound: the potential of that one
+        self.click("#esp-close")
+        click_point(3000)
+        self.wait(lambda b: (card.is_displayed() and b.find_element(By.ID, "esp-name").text != "")
+                  or self.errors(), 120)
+        self.assertEqual("", self.errors())
+        self.assertNotEqual(name, self.text("#esp-name"))
+        # The point of the molprop file is the one of the plot
+        self.assertNotIn("another potential", self.text("#toast"))
+        self.click("#esp-close")
+
+        # The potential energy: the structure of the calculation and its energies
+        plots.select_by_value("epotcorr")
+        self.wait(lambda b: "Potential energy" in b.find_element(
+            By.CSS_SELECTOR, "#evplot svg").get_attribute("aria-label"))
+        self.assertIn("1 Train", self.text("#ev-plotnote"))
+        self.assertIn("its structure and its energies", self.text("#ev-plotnote"))
+        self.assertEqual(1, click_point(0))
+        self.wait(lambda b: b.find_element(By.ID, "ev-calc").is_displayed() or self.errors())
+        self.assertEqual("", self.errors())
+        self.assertEqual("1-butanol", self.text("#ev-calcname"))
+        self.assertIn("Train, calculation 1-butanol", self.text("#ev-calcwhat"))
+        self.assertEqual(["Term", "Reference", "ACT", "ACT − Reference"],
+                         script("return [...document.querySelectorAll('#ev-calctab thead th')]"
+                                ".map(c => c.textContent)"))
+        self.assertEqual([["Potential energy", "plotted"]],
+                         script("return [...document.querySelectorAll('#ev-calctab tbody tr')]"
+                                ".map(r => [r.cells[0].textContent, r.className])"))
+        self.assertEqual("15 atoms.", self.text("#ev-calcnote"))
+        self.assertIn("the reference of the molprop file", self.text("#ev-calcabout"))
+        script("document.getElementById('ev-calc').scrollIntoView({ block: 'center' })")
+        self.shot("24-structure-of-an-energy")
+
     def test_9_compare_a_force_field_with_a_molprop_file(self):
         """!
         @brief A force field is compared with the interaction energies in
@@ -2742,6 +2843,10 @@ class PageTest(unittest.TestCase):
         self.assertIn(["Dispersion", "plotted"], energies)
         self.assertIn("Interaction energy", [row[0] for row in energies])
         self.assertIn("atoms, the second compound with green carbons", self.text("#ev-calcnote"))
+        self.assertIn("the reference (SAPT)", self.text("#ev-calcabout"))
+        self.assertEqual(["Term", "SAPT", "ACT", "ACT − SAPT"],
+                         script("return [...document.querySelectorAll('#ev-calctab thead th')]"
+                                ".map(c => c.textContent)"))
         self.assertEqual(1, len(self.browser.find_elements(By.CSS_SELECTOR, "#evplot circle.marked")))
         self.shot("28d-structure-of-a-point")
         # The shells and the charge distributions of the force field, as in the molecule workspace

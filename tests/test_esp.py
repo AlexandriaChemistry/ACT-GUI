@@ -398,6 +398,44 @@ class DigestTest(unittest.TestCase):
         found = esp.digest(data)["calculations"][0]
         self.assertEqual((None, None), (found["rmsd"], found["mse"]))
 
+    def test_a_point_that_is_told_about(self):
+        """!
+        @brief One of the points of the quantum chemistry with its place
+        and the two potentials there, as they are and not interpolated.
+        """
+        data = told()
+        where = data["esp"]["molecules"][0]["calculations"][0]
+        for mark in ({"point": 17, "datafile": "water.log"}, {"point": 17, "datafile": None},
+                     {"point": 17}):
+            found = esp.digest(data, mark)["calculations"][0]
+            marked = found["marked"]
+            self.assertEqual(17, marked["index"])
+            point = [10 * c for c in where["points"]["positions"][17]]
+            for axis, value in zip("xyz", point):
+                self.assertAlmostEqual(value, marked[axis], places=3)
+            self.assertAlmostEqual(potential(point), marked["qm"], delta=1e-4 * abs(marked["qm"]))
+            self.assertAlmostEqual(0.5 * marked["qm"], marked["act"], delta=1e-4 * abs(marked["qm"]))
+            # The rest is what it is without
+            self.assertEqual(esp.digest(data)["calculations"][0],
+                             {key: value for key, value in found.items() if key != "marked"})
+        self.assertNotIn("marked", esp.digest(data)["calculations"][0])
+        last = len(where["points"]["positions"]) - 1
+        self.assertEqual(last, esp.digest(data, {"point": last})["calculations"][0]["marked"]["index"])
+        for mark, message in (({"point": last + 1}, "there is no point"),
+                              ({"point": -1}, "there is no point"),
+                              ({"point": True}, "there is no point"),
+                              ({"point": "3"}, "there is no point"),
+                              ({"point": 3, "datafile": "other.log"}, "no potential of the calculation")):
+            with self.assertRaisesRegex(esp.EspError, message, msg=str(mark)):
+                esp.digest(data, mark)
+        # Of two calculations the one with the data file
+        second = dict(where, datafile="second.log")
+        data["esp"]["molecules"][0]["calculations"].append(second)
+        both = esp.digest(data, {"point": 5, "datafile": "second.log"})["calculations"]
+        self.assertEqual([False, True], ["marked" in found for found in both])
+        both = esp.digest(data, {"point": 5})["calculations"]
+        self.assertEqual([True, False], ["marked" in found for found in both])
+
     def test_too_many_points(self):
         """!
         @brief A calculation with more points than the limit is refused.
@@ -438,6 +476,11 @@ class RunTest(unittest.TestCase):
             # By its name in the directory of the job as well
             self.assertEqual("water", esp.run_potential(run, "gentop", workdir=tmp,
                                                         esp="esp.json").data["name"])
+            # The point to tell about is not an option of the program
+            result = esp.run_potential(run, "gentop", workdir=tmp, esp="esp.json",
+                                       mark={"point": 2, "datafile": "water.log"})
+            self.assertNotIn("mark", calls[-1][1])
+            self.assertEqual(2, result.data["calculations"][0]["marked"]["index"])
         with tempfile.TemporaryDirectory() as tmp:
             # A program that wrote nothing, or something else
             with self.assertRaisesRegex(esp.EspError, "wrote no potential"):

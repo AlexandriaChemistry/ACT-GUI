@@ -1001,6 +1001,35 @@ class ApiTest(unittest.TestCase):
         # The file of gentop can be had as well
         self.assertIn("esp", job["files"])
 
+        # One of the points of the quantum chemistry is told about, which
+        # is for the server and not for gentop
+        ncalls = len(self.run.calls)
+        point = dict(body, potential=dict(body["potential"], point=3, datafile="water.log"))
+        job = self.wait(self.client.post("/api/jobs", headers=self.headers, json=point).json()["id"])
+        self.assertEqual("finished", job["status"], job["error"])
+        self.assertEqual(ncalls + 1, len(self.run.calls))
+        self.assertNotIn("mark", self.run.calls[-1]["options"])
+        self.assertNotIn("point", self.run.calls[-1]["options"])
+        marked = job["result"]["calculations"][0]["marked"]
+        self.assertEqual(3, marked["index"])
+        where = self.run.potential["esp"]["molecules"][0]["calculations"][0]
+        for axis, value in zip("xyz", where["points"]["positions"][3]):
+            self.assertAlmostEqual(10 * value, marked[axis], places=3)
+        self.assertAlmostEqual(where["potential"]["qm"][3], marked["qm"], places=3)
+        self.assertAlmostEqual(where["potential"]["act"][3], marked["act"], places=3)
+        # The first calculation without a data file; one that is not there
+        # and a point that is not there fail
+        first = dict(body, potential=dict(body["potential"], point=0))
+        job = self.wait(self.client.post("/api/jobs", headers=self.headers, json=first).json()["id"])
+        self.assertEqual(0, job["result"]["calculations"][0]["marked"]["index"])
+        for change, message in (({"point": 3, "datafile": "other.log"}, "no potential of the calculation"),
+                                ({"point": 100000}, "there is no point 100000")):
+            request = dict(body, potential=dict(body["potential"], **change))
+            job = self.wait(self.client.post("/api/jobs", headers=self.headers,
+                                             json=request).json()["id"])
+            self.assertEqual("failed", job["status"], change)
+            self.assertIn(message, job["error"])
+
         # A compound without potential, and a program that wrote no file
         data = potential_of_water()
         data["esp"]["molecules"][0]["calculations"] = []
@@ -1031,6 +1060,17 @@ class ApiTest(unittest.TestCase):
             dict(body, potential=dict(potential, compound="water#sodium")),
             dict(body, options={"db": "water"}),
             dict(body, options={"esp": "/tmp/esp.json"}),
+            dict(body, options={"mark": {"point": 1}}),
+            # A point is a place among the points, of a calculation told by its data file
+            dict(body, potential=dict(potential, point=-1)),
+            dict(body, potential=dict(potential, point="3")),
+            dict(body, potential=dict(potential, point=2.0)),
+            dict(body, potential=dict(potential, point=True)),
+            dict(body, potential=dict(potential, point=10 ** 9)),
+            dict(body, potential=dict(potential, point=1, datafile=7)),
+            dict(body, potential=dict(potential, point=1, datafile="")),
+            dict(body, potential=dict(potential, point=1, datafile="a\nb")),
+            dict(body, potential=dict(potential, datafile="water.log")),
         ]
         for request in wrong:
             answer = self.client.post("/api/jobs", headers=self.headers, json=request)
@@ -1369,7 +1409,10 @@ class ApiTest(unittest.TestCase):
                     "name": "water#water", "dataset": "Train", "atoms": {"0": {"fx": 1}},
                     "interaction_energies": {
                         "calculation-0007": {"INTERACTION": {"QM": -20, "ACT": -19}},
-                        "calculation-0008": {"INTERACTION": {"QM": -5, "ACT": -6}}}}}}}))
+                        "calculation-0008": {"INTERACTION": {"QM": -5, "ACT": -6}}},
+                    "potential_energies": {
+                        "calculation-0007": {"EPOT": {"QM": -70, "ACT": -72}}},
+                    "esp": [{"datafile": "0007", "qtype": "ACM", "points": 40, "first": 0}]}}}}))
                 result.files["json"] = [whole]
                 if kwargs.get("optimize") is not False \
                         and kwargs.get("optimizer") in ("GA", "HYBRID"):
@@ -1537,8 +1580,21 @@ class ApiTest(unittest.TestCase):
                           "forcefield": [-19, -6], "dataset": ["Train", "Train"],
                           "compound": [0, 0],
                           "calculation": ["calculation-0007", "calculation-0008"]}, points.json())
-        for wrong in ("epotcorr", "json", "x"):
+        # The potential energy with its calculations
+        self.assertEqual({"term": "epotcorr", "truncated": False, "reference": [-70],
+                          "forcefield": [-72], "dataset": ["Train"], "compound": [0],
+                          "calculation": ["calculation-0007"]}, get("points/epotcorr").json())
+        for wrong in ("espcorr", "json", "x"):
             self.assertEqual(404, get("points/" + wrong).status_code, wrong)
+        # Where the points of the electrostatic potential of each compound are
+        where = get("potentials")
+        self.assertEqual(200, where.status_code, where.text)
+        self.assertEqual({"sets": {"Train": {"compound": [0], "name": ["water#water"],
+                                             "datafile": ["0007"], "first": [0], "points": [40]}},
+                          "truncated": False}, where.json())
+        self.assertEqual(404, client.get("/api/jobs/%s/potentials" % described["id"],
+                                         headers=self.headers).status_code)
+        self.assertEqual(401, client.get("/api/jobs/%s/potentials" % job["id"]).status_code)
         self.assertEqual(404, client.get("/api/jobs/%s/points/INTERACTION" % described["id"],
                                          headers=self.headers).status_code)
         self.assertEqual(401, client.get("/api/jobs/%s/points/INTERACTION" % job["id"]).status_code)
@@ -1553,7 +1609,9 @@ class ApiTest(unittest.TestCase):
         told = one.json()
         self.assertEqual("water#water", told["name"])
         self.assertEqual([{"term": "INTERACTION", "reference": -20, "forcefield": -19,
-                           "difference": 1}], told["energies"])
+                           "difference": 1},
+                          {"term": "EPOT", "reference": -70, "forcefield": -72,
+                           "difference": -2}], told["energies"])
         self.assertEqual(["O", "H", "H", "O", "H", "Cl"], [a["element"] for a in told["atoms"]])
         # Without the file, or with one that does not have it: the energies alone
         alone = get("compounds/0/calculations/calculation-0008").json()

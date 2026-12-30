@@ -23,6 +23,9 @@ import { css } from "./plot.js";
 /** The colours of the lowest potential, of zero and of the highest, as in the key under the viewer: red, green and blue of each. */
 const NEGATIVE = [0xd8, 0x20, 0x1a], ZERO = [0xf4, 0xf4, 0xf4], POSITIVE = [0x1c, 0x48, 0xd8];
 
+/** The colour of the point of the quantum chemistry that is told about, which is none of those of the potential. */
+const MARK = 0xf0a000;
+
 /** The names of the potentials that can be shown. */
 const NAMES = { qm: "Quantum chemistry", act: "Force field", diff: "Force field − quantum chemistry" };
 
@@ -184,6 +187,10 @@ function drawCalculation() {
   $("#esp-what").textContent = [calculation.method, calculation.basisset].filter(Boolean).join("/") +
     (calculation.datafile ? `, calculation ${calculation.datafile}` : "") + (shown.label ? `; force field ${shown.label}` : "");
   $("#esp-note").textContent = `${calculation.atoms.length} atoms. The surface is at ${num(calculation.level, 3)} times the Van der Waals radii of the atoms.`;
+  const point = calculation.marked, told = $("#esp-marked");
+  told.hidden = !point;
+  told.textContent = point ? `The orange sphere is point ${point.index + 1} of the ${calculation.points}: quantum chemistry ${num(point.qm, 4)}, ` +
+    `force field ${num(point.act, 4)}, difference ${num(point.act - point.qm, 4)} ${calculation.unit}.` : "";
   key();
   numbers();
   if (!viewerTried) {
@@ -207,6 +214,10 @@ function drawCalculation() {
   // As coordinates, from which the viewer finds the bonds
   const xyz = `${calculation.atoms.length}\n${shown.data.name}\n` + calculation.atoms.map(a => `${a.element} ${a.x} ${a.y} ${a.z}`).join("\n") + "\n";
   v.addModel(xyz, "xyz").setStyle({}, { stick: { radius: 0.13 }, sphere: { scale: 0.26 } });
+  // The point that was asked for, for instance by a click in the plot of the comparison
+  const marked = calculation.marked;
+  if (marked) v.addSphere({ center: { x: marked.x, y: marked.y, z: marked.z }, radius: 0.32, color: MARK });
+  $("#esp-stage").dataset.marked = marked ? String(marked.index) : "";
   drawSurface();
   v.zoomTo();
   v.render();
@@ -232,7 +243,8 @@ function showing(what) {
  */
 export function showPotential(data, title, label) {
   shown.data = data;
-  shown.index = 0;
+  // The calculation with the point that is told about, if there is one
+  shown.index = Math.max(0, data.calculations.findIndex(c => c.marked));
   shown.ranges = {};
   shown.label = label;
   shown.what = "qm";
@@ -242,6 +254,7 @@ export function showPotential(data, title, label) {
   const select = $("#esp-calc");
   select.textContent = "";
   data.calculations.forEach((c, i) => select.append(el("option", { value: String(i) }, c.datafile || `Calculation ${i + 1}`)));
+  select.value = String(shown.index);
   $("#esp-calcfield").hidden = data.calculations.length < 2;
   drawCalculation();
   $("#esp-card").scrollIntoView({ behavior: "smooth", block: "nearest" });
