@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from . import dimerscan, evaluation, ffgen, geometry, library, particles, training, virial
+from . import dimerscan, esp, evaluation, ffgen, geometry, library, particles, training, virial
 from .jobs import InputFile
 from .settings import Settings
 from .uploads import UploadStore
@@ -46,6 +46,9 @@ SCAN = "scan"
 ## A calculation of a compound in a molprop file, of which the particles of
 ## a force field are made
 CALCULATION = "calculation"
+## A compound in a molprop file with an electrostatic potential from quantum
+## chemistry, to compare the potential of a force field with
+POTENTIAL = "potential"
 ## What an OpenMM simulation of the package writes, by the name under which it is fetched
 OPENMM_RESULTS = {"energy": "energy.xvg", "temperature": "temperature.xvg", "final": "final.pdb",
                   "trajectory": "trajectory.pdb", "output": "output.txt"}
@@ -293,6 +296,14 @@ TASKS: Dict[str, Task] = {task.name: task for task in (
          fixed={"json": True},
          outputs={"c": "particles.pdb"},
          needs=(FORCEFIELD, CALCULATION), workspace="molprop", runner="particles"),
+    # The potential of the force field at the points of the quantum
+    # chemistry, and the surface that the page draws, see esp
+    Task(name="mp_esp", command="gentop",
+         title="The electrostatic potential of a compound in a molprop file",
+         # The file with the particles is not needed
+         fixed={"json": False},
+         outputs={"esp": esp.ESP_FILE},
+         needs=(FORCEFIELD, POTENTIAL), workspace="molprop", runner="potential"),
     Task(name="mp_clean", command="edit_mp",
          title="Write a molprop file without calculations that are there twice",
          # As it is validated: the calculations that are there twice with
@@ -395,6 +406,32 @@ def _calculation(value: Any, uploads: UploadStore) -> str:
         return evaluation.structure_file([uploads.path(upload)], name, datafile)
     except evaluation.EvaluationError as exc:
         raise RequestError(str(exc)) from exc
+
+
+def _potential(value: Any, uploads: UploadStore) -> Tuple[Path, str]:
+    """!
+    @brief The compound of which the electrostatic potential is asked for,
+    as gentop reads it from a molprop file.
+    @param value   The object "potential" of the request: "molprop" with
+    the upload of the molprop file and "compound" with the name of the
+    compound in a selection file.
+    @param uploads The uploaded files.
+    @return The molprop file and a selection file with the compound only.
+    @throws RequestError if the molprop file is not known or the name
+    cannot be that of one compound.
+    """
+    if not isinstance(value, Mapping):
+        raise RequestError("The request has no compound to show the potential of")
+    upload = uploads.get(value.get("molprop"))
+    if upload is None or upload.kind != "molprop":
+        raise RequestError("The molprop file is not known, open it again")
+    name = value.get("compound")
+    if not isinstance(name, str) or not 0 < len(name.strip()) <= evaluation.MAX_NAME_LENGTH \
+            or "|" in name or not name.isprintable():
+        raise RequestError("Give the name of the compound")
+    if evaluation.MONOMER_SEPARATOR in name:
+        raise RequestError("The electrostatic potential is that of one compound, not of a dimer")
+    return uploads.path(upload), "%s|Train\n" % name.strip()
 
 
 def _identifiers(value: Any) -> str:
@@ -641,6 +678,11 @@ def build_request(task: Task, request: Mapping[str, Any], settings: Settings,
 
     if CALCULATION in task.needs:
         inputs["f"] = [InputFile("calculation.sdf", _calculation(request.get(CALCULATION), uploads))]
+
+    if POTENTIAL in task.needs:
+        # gentop reads the compound from the molprop file, with its potential
+        options["charges"], selected = _potential(request.get(POTENTIAL), uploads)
+        inputs["sel"] = [InputFile("selection.dat", selected)]
 
     if SCAN in task.needs:
         try:

@@ -529,7 +529,11 @@
             <button class="btn small" id="mpw-dclose" type="button">Close</button></div>
           <div class="body"><div class="chips" id="mpw-dchips"></div>
             <div class="pair"><div class="xscroll"><table class="data" id="mpw-dfrag"></table></div>
-              <div class="xscroll"><table class="data" id="mpw-dprop"></table></div></div></div></div>
+              <div class="xscroll"><table class="data" id="mpw-dprop"></table></div></div>
+            <div class="row mt8" id="mpw-esprow" hidden>
+              <button class="btn small" id="mpw-esp" type="button" title="Compute the electrostatic potential of the force field at the points of the quantum chemistry in the file, and show both on a surface around the compound">Electrostatic potential</button>
+              <span class="pill" id="mpw-esppill" hidden></span>
+              <span class="muted fine">Of the quantum chemistry in the file and of the force field that is chosen below, on a surface around the compound.</span></div></div></div>
       </div>
       <div class="stack">
         <div class="card" id="sel-card"><div class="head"><h2>Selection file</h2><span class="spacer"></span>
@@ -553,6 +557,28 @@
               <button class="btn small" id="sel-draw" type="button" title="Use this part of the ticked compounds for testing, drawn at random, and the others for training">Draw at random</button>
               <button class="btn small" id="sel-clear" type="button" title="Use all ticked compounds for training, none for testing">None</button></div>
           </div></div>
+      </div>
+    </div>
+    <div class="card" id="esp-card" hidden>
+      <div class="head"><h2 id="esp-name">Electrostatic potential</h2><span class="muted" id="esp-what"></span><span class="spacer"></span>
+        <div class="field" id="esp-calcfield" hidden><select id="esp-calc" aria-label="Calculation with a potential"></select></div>
+        <div class="seg" id="esp-show" role="group" aria-label="The potential that is shown"><button type="button" aria-pressed="true" data-v="qm">Quantum chemistry</button><button type="button" aria-pressed="false" data-v="act">Force field</button><button type="button" aria-pressed="false" data-v="diff">Difference</button></div>
+        <button class="btn small" id="esp-close" type="button">Close</button></div>
+      <div class="cols plot-left">
+        <div class="body"><div class="stage square" id="esp-stage"><div class="gl" id="gl-esp"></div>
+          <div class="legend" id="esp-legend"><span id="esp-low"></span><i></i><span id="esp-high"></span></div></div>
+          <p class="muted fine" id="esp-note"></p></div>
+        <div class="body stack-s">
+          <div class="row bottom">
+            <div class="field"><label for="esp-range" id="esp-rangelab">Colours up to</label>
+              <input class="short" type="number" id="esp-range" min="0" step="any" title="The potential, negative or positive, with the full colour: red for negative, blue for positive, white for zero"></div>
+            <div class="field"><label for="esp-opacity">Opacity (%)</label>
+              <input class="short" type="number" id="esp-opacity" min="10" max="100" step="5" value="70" title="How much the surface hides the atoms behind it"></div>
+            <button class="btn small" id="esp-auto" type="button" title="Take the range of the colours from the potential on the surface: the full colour for the tenth part of the surface where the potential is strongest">Automatic</button></div>
+          <div class="xscroll"><table class="data" id="esp-tab"></table></div>
+          <p class="muted fine" id="esp-points"></p>
+          <p class="muted fine">The surface goes through the middle of the points at which the file has the potential of the quantum chemistry, and the colour is the potential there: red where it is negative, blue where it is positive. The potential of the force field is computed with <code>alexandria gentop -esp</code> at the same points, with the shells of a polarizable force field relaxed. Between the points the potentials are interpolated, so the surface shows where the two differ, and the numbers at the points tell by how much.</p>
+        </div>
       </div>
     </div>
     <div class="card" id="ev-card" hidden>

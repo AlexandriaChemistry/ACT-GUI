@@ -766,6 +766,70 @@ class RealProgramTest(unittest.TestCase):
         self.assertAlmostEqual(0.005, found["near"], delta=2e-4)
 
     @unittest.skipUnless(os.path.isdir(TESTDATA), "ACT_TESTDATA is not set")
+    def test_potential_of_a_compound(self):
+        """!
+        @brief The electrostatic potential of a compound of a molprop file
+        on a surface around it: that of the quantum chemistry and that of a
+        force field, with and without shells. A compound without potential
+        in the file, and a program without the option, are told.
+        """
+        def send(directory, name, kind):
+            """Upload a file of the test data of ACT"""
+            answer = self.client.post("/api/uploads", params={"kind": kind, "name": name},
+                                      content=(Path(TESTDATA) / directory / name).read_bytes(),
+                                      headers=self.headers)
+            self.assertEqual(200, answer.status_code, answer.text)
+            return answer.json()["id"]
+        molprop = send("molprop", "testAlcohol.xml", "molprop")
+        body = {"task": "mp_esp", "forcefield": {"file": send("forcefields", "ACS-g1.xml", "forcefield")},
+                "potential": {"molprop": molprop, "compound": "ethanol"}}
+        answer = self.client.post("/api/jobs", headers=self.headers, json=body)
+        if answer.status_code == 409:
+            # A program from before gentop -esp
+            self.assertIn("-esp", answer.json()["detail"])
+            self.skipTest("The program has no gentop -esp")
+        for forcefield, particles in (("ACS-g1.xml", 9), ("ACS-pg1.xml", 18)):
+            job = self.run_task(dict(body, forcefield={"file": send("forcefields", forcefield,
+                                                                    "forcefield")}))
+            self.assertEqual("finished", job["status"], (forcefield, job["error"]))
+            told = job["result"]
+            self.assertEqual("ethanol", told["name"])
+            self.assertEqual(1, len(told["calculations"]), forcefield)
+            found = told["calculations"][0]
+            self.assertEqual(("B3LYP", "aug-cc-pVTZ", "kJ/mol e"),
+                             (found["method"], found["basisset"], found["unit"]))
+            # The atoms only, not the shells
+            self.assertEqual(["C", "H", "H", "H", "C", "H", "H", "O", "H"],
+                             [atom["element"] for atom in found["atoms"]], particles)
+            self.assertGreater(found["points"], 500)
+            self.assertTrue(1.2 < found["level"] < 2.0, found["level"])
+            surface = found["surface"]
+            corners = len(surface["vertices"]) // 3
+            self.assertGreater(corners, 1000)
+            self.assertEqual((3 * corners, corners, corners),
+                             (len(surface["normals"]), len(surface["qm"]), len(surface["act"])))
+            self.assertLess(max(surface["faces"]), corners)
+            # The potential of the quantum chemistry is negative at the
+            # oxygen and positive at the hydrogen of the hydroxyl group
+            oxygen, hydrogen = found["atoms"][7], found["atoms"][8]
+
+            def near(atom, values):
+                """The potential at the corner of the surface closest to an atom"""
+                best = min(range(corners), key=lambda n: sum(
+                    (surface["vertices"][3 * n + m] - atom[axis]) ** 2
+                    for m, axis in enumerate("xyz")))
+                return values[best]
+            self.assertLess(near(oxygen, surface["qm"]), -20, forcefield)
+            self.assertGreater(near(hydrogen, surface["qm"]), 20, forcefield)
+            # The numbers of the comparison at the points
+            self.assertGreater(found["rmsd"], 0)
+            self.assertLess(found["rmsd"], 60)
+        # A compound that is not in the file
+        job = self.run_task(dict(body, potential={"molprop": molprop, "compound": "no-such-thing"}))
+        self.assertEqual("failed", job["status"])
+        self.assertTrue(job["error"])
+
+    @unittest.skipUnless(os.path.isdir(TESTDATA), "ACT_TESTDATA is not set")
     def test_particles_of_calculations(self):
         """!
         @brief The particles of a polarizable force field for structures of

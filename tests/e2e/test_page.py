@@ -50,6 +50,60 @@ SHOTS = os.environ.get("ACT_GUI_SHOTS", "")
 TESTDATA = os.environ.get("ACT_TESTDATA", "")
 
 
+def surface_colours(png):
+    """!
+    @brief How much of a picture is red and how much is blue.
+    @param png The picture, as the browser makes it: 8 bits for each
+    colour, with or without transparency, not interlaced.
+    @return The part of the points that is clearly red and the part that
+    is clearly blue.
+    """
+    import struct  # pylint: disable=import-outside-toplevel
+    import zlib  # pylint: disable=import-outside-toplevel
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+    place, data, width, height, size = 8, b"", 0, 0, 0
+    while place < len(png):
+        length, kind = struct.unpack(">I4s", png[place:place + 8])
+        chunk = png[place + 8:place + 8 + length]
+        if kind == b"IHDR":
+            width, height, depth, colour, _, _, interlace = struct.unpack(">IIBBBBB", chunk)
+            assert depth == 8 and colour in (2, 6) and interlace == 0
+            size = 3 if colour == 2 else 4
+        elif kind == b"IDAT":
+            data += chunk
+        place += 12 + length
+    raw = zlib.decompress(data)
+    stride = width * size
+    before = bytearray(stride)
+    red = blue = 0
+    for row in range(height):
+        start = row * (stride + 1)
+        method, line = raw[start], bytearray(raw[start + 1:start + 1 + stride])
+        for n in range(stride):
+            left = line[n - size] if n >= size else 0
+            up = before[n]
+            corner = before[n - size] if n >= size else 0
+            if method == 1:
+                line[n] = (line[n] + left) & 255
+            elif method == 2:
+                line[n] = (line[n] + up) & 255
+            elif method == 3:
+                line[n] = (line[n] + (left + up) // 2) & 255
+            elif method == 4:
+                guess = left + up - corner
+                nearest = min((abs(guess - left), 0, left), (abs(guess - up), 1, up),
+                              (abs(guess - corner), 2, corner))[2]
+                line[n] = (line[n] + nearest) & 255
+        for n in range(0, stride, size):
+            r, g, b = line[n], line[n + 1], line[n + 2]
+            if r > g + 40 and r > b + 40:
+                red += 1
+            elif b > g + 25 and b > r + 40:
+                blue += 1
+        before = line
+    return red / (width * height), blue / (width * height)
+
+
 class NoStatisticsTest(unittest.TestCase):
     """!
     @brief Running the tests in the browser sends no statistics of selenium.
@@ -2006,6 +2060,121 @@ class PageTest(unittest.TestCase):
         self.assertIn("monomers 3", self.text("#mpw-chips"))
 
     @unittest.skipUnless(os.path.isdir(TESTDATA), "ACT_TESTDATA is not set")
+    def test_8c_electrostatic_potential(self):
+        """!
+        @brief The electrostatic potential of a compound of a molprop file
+        is shown on a surface around it: that of the quantum chemistry,
+        that of the force field and the difference, in red and blue.
+        """
+        self.open_page()
+        self.click('#nav button[data-view="molprop"]')
+        self.browser.find_element(By.ID, "mpw-file").send_keys(
+            str(Path(TESTDATA) / "molprop" / "testAlcohol.xml"))
+        self.wait(lambda b: b.find_element(By.ID, "mpw-content").is_displayed())
+        self.assertEqual("", self.errors())
+        self.assertFalse(self.browser.find_element(By.ID, "esp-card").is_displayed())
+        # A force field without shells, with the charges of these alcohols
+        self.browser.find_element(By.ID, "ev-fffile").send_keys(
+            str(Path(TESTDATA) / "forcefields" / "ACS-g1.xml"))
+        rows = self.browser.find_elements(By.CSS_SELECTOR, "#mpw-table tbody tr.pick")
+        ethanol = [row for row in rows if row.text.startswith("ethanol")]
+        self.assertEqual(1, len(ethanol), [row.text for row in rows])
+        ethanol[0].find_element(By.CSS_SELECTOR, "td:nth-child(2)").click()
+        self.assertEqual("ethanol", self.text("#mpw-dname"))
+        # The file has a potential for it
+        self.assertIn("potential", self.text("#mpw-dprop"))
+        button = self.browser.find_element(By.ID, "mpw-esp")
+        self.assertTrue(button.is_displayed())
+        button.click()
+        card = self.browser.find_element(By.ID, "esp-card")
+        self.wait(lambda b: card.is_displayed() or self.errors(), 120)
+        self.assertEqual("", self.errors())
+        self.assertEqual("Electrostatic potential of ethanol", self.text("#esp-name"))
+        told = self.text("#esp-what")
+        self.assertIn("B3LYP/aug-cc-pVTZ", told)
+        self.assertIn("ACS-g1.xml", told)
+        # One calculation: nothing to choose
+        self.assertFalse(self.browser.find_element(By.ID, "esp-calcfield").is_displayed())
+        stage = self.browser.find_element(By.ID, "esp-stage")
+
+        def drawn():
+            return (stage.get_attribute("data-shown"), int(stage.get_attribute("data-corners") or 0),
+                    float(stage.get_attribute("data-range") or 0))
+        self.wait(lambda b: drawn()[1] > 0)
+        what, corners, full = drawn()
+        self.assertEqual("qm", what)
+        self.assertGreater(corners, 1000)
+        self.assertIn("9 atoms", self.text("#esp-note"))
+        self.assertRegex(self.text("#esp-note"), r"at 1\.\d+ times the Van der Waals radii")
+        # The key has the range of the colours, which fits the potential
+        self.assertEqual(f"−{full:g}", self.text("#esp-low"))
+        self.assertEqual(f"+{full:g} kJ/mol e", self.text("#esp-high"))
+        self.assertEqual(full, float(self.browser.find_element(By.ID, "esp-range").get_attribute("value")))
+        table = [[cell.text for cell in row.find_elements(By.TAG_NAME, "td")]
+                 for row in self.browser.find_elements(By.CSS_SELECTOR, "#esp-tab tbody tr")]
+        self.assertEqual(["Quantum chemistry", "Force field", "Force field − quantum chemistry"],
+                         [row[0] for row in table])
+        number = lambda text: float(text.replace("−", "-"))  # noqa: E731
+        low, high = number(table[0][1]), number(table[0][2])
+        self.assertLess(low, -20)
+        self.assertGreater(high, 20)
+        # The full colour is for the strongest potentials, not only the very strongest
+        self.assertLess(full, max(-low, high))
+        self.assertGreater(full, 0.2 * max(-low, high))
+        self.assertRegex(self.text("#esp-points"),
+                         r"At the 831 points .* root mean square difference is [\d.]+ kJ/mol e")
+        # The surface is red where the potential is negative and blue where
+        # it is positive, around atoms that stay visible
+        self.browser.execute_script("document.getElementById('esp-card').scrollIntoView({ block: 'center' })")
+        self.shot("21-potential")
+        red, blue = surface_colours(stage.screenshot_as_png)
+        # The potential of the force field, in the same colours
+        self.click('#esp-show button[data-v="act"]')
+        self.wait(lambda b: drawn()[0] == "act")
+        self.assertEqual(full, drawn()[2])
+        self.assertIn("plotted", self.browser.find_elements(
+            By.CSS_SELECTOR, "#esp-tab tbody tr")[1].get_attribute("class"))
+        # The difference has a range of its own
+        self.click('#esp-show button[data-v="diff"]')
+        self.wait(lambda b: drawn()[0] == "diff")
+        difference = drawn()[2]
+        self.assertGreater(difference, 0)
+        self.assertLess(difference, max(abs(number(table[2][1])), abs(number(table[2][2]))))
+        self.shot("22-potential-difference")
+        # A range of the user, and back to the one that fits
+        def give(ident, value):
+            """Fill in a field as a user does who replaces what is there"""
+            self.browser.execute_script(
+                "const f = document.getElementById(arguments[0]); f.value = arguments[1];"
+                "f.dispatchEvent(new Event('change', { bubbles: true }));", ident, value)
+        give("esp-range", "500")
+        self.wait(lambda b: drawn()[2] == 500)
+        self.assertEqual("+500 kJ/mol e", self.text("#esp-high"))
+        # With that range the surface has no colour left, only the oxygen
+        # atom inside it is red; the first picture had much more of both
+        pale = surface_colours(stage.screenshot_as_png)
+        self.assertLess(pale[1], 0.001)
+        self.assertGreater(red, pale[0] + 0.004)
+        self.assertGreater(blue, 0.004)
+        self.click("#esp-auto")
+        self.wait(lambda b: drawn()[2] == difference)
+        # The potentials keep their own range
+        self.click('#esp-show button[data-v="qm"]')
+        self.wait(lambda b: drawn()[0] == "qm")
+        self.assertEqual(full, drawn()[2])
+        give("esp-opacity", "300")
+        self.assertEqual("100", self.browser.find_element(By.ID, "esp-opacity").get_attribute("value"))
+        self.assertEqual("", self.errors())
+        self.click("#esp-close")
+        self.assertFalse(card.is_displayed())
+        # A dimer has no potential to show
+        self.browser.find_element(By.ID, "mpw-file").send_keys(
+            str(Path(TESTDATA) / "molprop" / "mpdimer.xml"))
+        self.wait(lambda b: "mpdimer.xml" in b.find_element(By.ID, "mpw-chips").text)
+        self.click("#mpw-table tbody tr.pick td:nth-child(2)")
+        self.assertFalse(self.browser.find_element(By.ID, "mpw-esprow").is_displayed())
+        self.assertEqual("", self.errors())
+
     def test_9_compare_a_force_field_with_a_molprop_file(self):
         """!
         @brief A force field is compared with the interaction energies in
