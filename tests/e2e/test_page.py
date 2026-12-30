@@ -2474,12 +2474,13 @@ class PageTest(unittest.TestCase):
         in_file = column(1)
         self.assertEqual(["1-propanol#ethane", "guanidinium#water", "water#1-butanol"], in_file)
         # By the number of atoms, up, down and back to the order of the file
-        atoms = [int(n) for n in column(4)]
+        # The number of atoms, after the name, the use, the weight and the formula
+        atoms = [int(n) for n in column(5)]
         self.click('#mpw-table button[data-sort="natom"]')
-        self.assertEqual(sorted(atoms), [int(n) for n in column(4)])
+        self.assertEqual(sorted(atoms), [int(n) for n in column(5)])
         self.assertIn("Atoms", self.text('#mpw-table th[aria-sort="ascending"]'))
         self.click('#mpw-table button[data-sort="natom"]')
-        self.assertEqual(sorted(atoms, reverse=True), [int(n) for n in column(4)])
+        self.assertEqual(sorted(atoms, reverse=True), [int(n) for n in column(5)])
         self.click('#mpw-table button[data-sort="natom"]')
         self.assertEqual(in_file, column(1))
         self.click('#mpw-table button[data-sort="name"]')
@@ -2872,6 +2873,135 @@ class PageTest(unittest.TestCase):
         self.wait(lambda b: "molprop.xml" in b.find_element(By.ID, "mpw-chips").text)
         self.assertFalse(self.browser.find_element(By.ID, "sel-mono").is_displayed())
         self.assertTrue(self.browser.find_element(By.ID, "sel-save").is_displayed())
+
+    @unittest.skipUnless(os.path.isdir(TESTDATA), "ACT_TESTDATA is not set")
+    def test_9d_weights_of_compounds(self):
+        """!
+        @brief A compound gets a weight in the table of compounds: the
+        selection file that is saved and a comparison have it, a selection
+        file with weights that is opened fills the table, and a compound
+        with weight zero is not used.
+        """
+        data = Path(TESTDATA)
+        self.open_page()
+        self.click('#nav button[data-view="molprop"]')
+        self.browser.find_element(By.ID, "mpw-file").send_keys(
+            str(data / "molprop" / "booze-inter.xml"))
+        self.wait(lambda b: b.find_element(By.ID, "ev-card").is_displayed())
+        self.assertEqual("", self.errors())
+        script = self.browser.execute_script
+
+        def weights():
+            return script("return [...document.querySelectorAll("
+                          "'#mpw-table input[data-cweight]')].map(f => f.value)")
+
+        def give(row, weight):
+            script("const f = document.querySelectorAll('#mpw-table input[data-cweight]')"
+                   "[arguments[0]]; f.value = arguments[1];"
+                   "f.dispatchEvent(new Event('change', { bubbles: true }));", row, weight)
+
+        def names():
+            return script("return [...document.querySelectorAll('#mpw-table tbody tr')]"
+                          ".map(r => r.cells[1].textContent)")
+        everything = ["methanol#methanol", "methanol#water", "water#water"]
+        self.assertEqual(everything, names())
+        # Every compound counts once, until the user says otherwise
+        self.assertEqual(["1", "1", "1"], weights())
+        self.assertEqual("3 for training", self.text("#mpw-sets"))
+        give(1, "2.5")
+        self.assertEqual("3 for training, 1 with a weight that is not one",
+                         self.text("#mpw-sets"))
+        # A click in the field does not open the details of the compound
+        self.browser.find_elements(By.CSS_SELECTOR, "#mpw-table input[data-cweight]")[1].click()
+        self.assertEqual(0, len(self.browser.find_elements(By.CSS_SELECTOR, "#mpw-table tr.sel")))
+        self.assertFalse(self.browser.find_element(By.ID, "mpw-detail").is_displayed())
+        # No weight below zero, and no text
+        for wrong in ("-3", ""):
+            give(0, wrong)
+            self.wait(lambda b: "number above zero" in b.find_element(By.ID, "toast").text)
+            self.assertEqual(["1", "2.5", "1"], weights())
+        # The table is sorted by the weights as by the other columns
+        self.click('#mpw-table button[data-sort="weight"]')
+        self.assertEqual(["1", "1", "2.5"], weights())
+        self.assertEqual(["methanol#methanol", "water#water", "methanol#water"], names())
+        self.click('#mpw-table button[data-sort="weight"]')
+        self.assertEqual(["2.5", "1", "1"], weights())
+        self.click('#mpw-table button[data-sort="weight"]')
+        self.assertEqual(everything, names())
+        self.shot("28b-weights")
+
+        # The file that is saved has the weight, after the data set
+        script("window.saved = []; const send = window.fetch;"
+               "window.fetch = (url, init) => send(url, init).then(answer => {"
+               " if (String(url).includes('/api/selection') && !String(url).includes('/read'))"
+               " answer.clone().text().then(text => window.saved.push(text)); return answer; });")
+        self.click("#sel-save")
+        self.confirm_save("booze-inter.dat")
+        self.wait(lambda b: len(b.execute_script("return window.saved")) == 1)
+        self.assertEqual("", self.errors())
+        self.assertEqual(["methanol#methanol|Train", "methanol#water|Train|2.5",
+                          "water#water|Train"], script("return window.saved")[0].splitlines())
+
+        # A comparison gets the weights of the table
+        script("window.asked = []; const post = window.fetch;"
+               "window.fetch = (url, init) => { if (init && typeof init.body === 'string')"
+               " window.asked.push(init.body); return post(url, init); };")
+        self.browser.find_element(By.ID, "ev-fffile").send_keys(
+            str(data / "forcefields" / "ACS-pol.xml"))
+        Select(self.browser.find_element(By.ID, "ev-ff")).select_by_value("upload")
+        script("document.getElementById('run-ev').scrollIntoView()")
+        self.click("#run-ev")
+        self.wait(lambda b: b.find_element(By.ID, "ev-pill").text in ("Done", "Failed"))
+        self.assertEqual("Done", self.text("#ev-pill"), self.errors())
+        request = [body for body in map(json.loads, script("return window.asked"))
+                   if body.get("task") == "evaluate"][0]
+        self.assertEqual({"methanol#water": 2.5}, request["molprop"]["weights"])
+        self.assertNotIn("sets", request["molprop"])
+        # A train_ff that knows the weights of compounds tells them in its result
+        counted = self.text("#ev-ncomp")
+        if "weight" in counted:
+            self.assertEqual("3 compounds, 1 with a weight that is not one", counted)
+            self.assertIn("methanol#water (Train, weight 2.5, ", "\n".join(
+                o.text for o in self.browser.find_elements(By.CSS_SELECTOR,
+                                                           "#ev-compsel option")))
+
+        # Weight zero: the compound is not used, as train_ff does
+        script("document.getElementById('mpw-content').scrollIntoView()")
+        give(1, "0")
+        self.wait(lambda b: "has weight zero" in b.find_element(By.ID, "toast").text)
+        self.assertEqual("2 for training, 1 not used", self.text("#mpw-sets"))
+        self.assertEqual(["1", "1", "1"], weights())
+        self.assertEqual([False, True, False], script(
+            "return [...document.querySelectorAll('#mpw-table input[data-cweight]')]"
+            ".map(f => f.disabled)"))
+
+        # A selection file with weights is opened: the table says what the file says
+        with tempfile.TemporaryDirectory() as tmp:
+            mine = Path(tmp) / "weighted.dat"
+            mine.write_text("methanol#water|Train|50\nmethanol#methanol | Test | 2.5e-1\n"
+                            "water#water|Train|0\n")
+            self.browser.find_element(By.ID, "sel-file").send_keys(str(mine))
+            self.wait(lambda b: "weighted.dat" in b.find_element(By.ID, "sel-read").text)
+            self.assertEqual("", self.errors())
+            self.assertEqual(["0.25", "50", "1"], weights())
+            told = self.text("#sel-read")
+            self.assertIn("1 for training, 1 for testing, 1 of the molprop file not used, "
+                          "2 with a weight that is not one.", told)
+            self.assertIn("1 compound has weight zero and is not used: water#water.", told)
+            self.assertEqual("1 for training, 1 for testing, 1 not used, "
+                             "2 with a weight that is not one", self.text("#mpw-sets"))
+            # And it is saved as it was read
+            self.click("#sel-save")
+            self.confirm_save("booze-inter.dat")
+            self.wait(lambda b: len(b.execute_script("return window.saved")) == 2)
+            self.assertEqual(["methanol#methanol|Test|0.25", "methanol#water|Train|50"],
+                             script("return window.saved")[1].splitlines())
+            # A weight that is no number: the file is not used
+            mine.write_text("methanol#water|Train|many\nwater#water|Train\n")
+            self.browser.find_element(By.ID, "sel-file").send_keys(str(mine))
+            self.wait(lambda b: "could not be read" in self.errors())
+            self.assertIn("the weight 'many' of methanol#water", self.errors())
+            self.assertEqual(["0.25", "50", "1"], weights())
 
     @unittest.skipUnless(os.path.isdir(TESTDATA), "ACT_TESTDATA is not set")
     def test_9e_geometry_of_chosen_compounds(self):

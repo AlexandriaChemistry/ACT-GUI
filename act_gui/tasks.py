@@ -546,8 +546,9 @@ def build_request(task: Task, request: Mapping[str, Any], settings: Settings,
     @param request  The request. What it must have depends on the task:
     "molecule" with either "smiles" or "file", "forcefield" with "file" or
     "job", "molprop" with "file" and, for a selection of its compounds,
-    "described" with the job that described the file and "sets" with the
-    compounds that are for testing or not used, "generator" with the
+    "described" with the job that described the file, "sets" with the
+    compounds that are for testing or not used and "weights" with the
+    weights of compounds that do not count once, "generator" with the
     choices for a new force field, "observables" with the properties to
     compare and "weights" with how much they count, "training" with the kinds of parameters to train ("fit") and
     the part of the compounds for testing ("test"), "processes" for a task
@@ -623,14 +624,17 @@ def build_request(task: Task, request: Mapping[str, Any], settings: Settings,
                 test = training.test_fraction(request.get("training")) \
                     if TRAINING in task.needs else 0.0
                 mine = molprop.get("selection")
+                # The weights of compounds count in train_ff only
+                weights = molprop.get("weights") if SELECTION in task.needs else None
                 if mine is not None and SELECTION in task.needs:
                     # A selection file of the user, as it is
-                    if molprop.get("sets") is not None or test > 0:
+                    if molprop.get("sets") is not None or weights is not None or test > 0:
                         raise RequestError("The selection file says which compounds are used "
                                            "and which are for testing; give no other choice")
                     text = evaluation.user_selection(molecules, mine)
                 else:
-                    text = evaluation.selection(molecules, test, molprop.get("sets"))
+                    text = evaluation.selection(molecules, test, molprop.get("sets"),
+                                                weights=weights)
                 inputs["sel"] = [InputFile("selection.dat", text)]
             except (evaluation.EvaluationError, training.TrainingError) as exc:
                 raise RequestError(str(exc)) from exc

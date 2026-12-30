@@ -312,13 +312,25 @@ for training or for testing:
   `edit_mp` gives of those.
 - *Draw at random* uses a percentage of the ticked compounds for testing
   and the others for training.
+- The column *Weight* says how much a compound counts in a training: with
+  a weight of 50 it counts in χ² as if it were 50 times in its data set, a
+  compound for testing as well. The weight is a number above zero, and one
+  unless it is changed. It is written after the data set, as in
+  `water#water|Train|50`, for the compounds that do not count once. A
+  compound with weight zero is not used, as `train_ff` does. The
+  statistics of a comparison (RMSD, MSE) are without the weights. This
+  needs a version of ACT that knows the weights, newer than 1.98: an
+  older `train_ff` leaves the compounds with a weight out.
 - *Open* reads a selection file that exists already, as `alexandria` reads
   it: a line has the name of a compound, a bar and `Train`, `Test` or
-  `Ignore`, and the two compounds of a dimer may be in the other order
+  `Ignore`, and it may have another bar and the weight of the compound.
+  The two compounds of a dimer may be in the other order
   than in the molprop file. The table then says what the file says;
   compounds of the molprop file that the selection does not have are not
-  used. The page tells which names of the selection are not in the molprop
-  file and how many lines were not understood.
+  used, and neither are compounds with weight zero. The page tells which
+  names of the selection are not in the molprop file, which compounds
+  have weight zero and how many lines were not understood. A weight that
+  is not a number that is zero or larger is an error.
 
 A comparison or a training, on this computer or on the cluster, uses what
 the table says at that moment, so a selection that was opened or made here
@@ -326,14 +338,19 @@ is the one that `train_ff` gets. Instead, *Open selection file…* in the
 card of the comparison takes a selection file of the user, which
 `train_ff` then gets as it is; the table is not used. The server checks
 the file first: every line a name, a bar and `Train`, `Test` or `Ignore`,
+with after another bar the weight of the compound if it has one,
 and at least one compound of the molprop file for training. The page
-tells how many compounds it has for training and for testing, and which
+tells how many compounds it has for training and for testing, how many
+have a weight, and which
 names the molprop file does not have, which `train_ff` leaves out.
 
 Other programs can ask the server for the same file with a request to
-`/api/selection`, with the compounds by name or by monomer and a part for
-testing that is drawn with a seed, and have a selection file read with a
-request to `/api/selection/read`.
+`/api/selection`, with the compounds by name or by monomer, a part for
+testing that is drawn with a seed and the weights of compounds by name
+(`weights`), and have a selection file read with a
+request to `/api/selection/read`, which gives the weights back in the
+same form. A request for a comparison or a training takes them as
+`weights` next to `sets` in `molprop`.
 
 A force field can also be trained on the data of the file, with `alexandria
 train_ff`: you choose the kinds of parameters to train (such as `sigma`

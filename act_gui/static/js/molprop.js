@@ -35,6 +35,7 @@ const state = {
   limits: {},     // the smallest and largest values of options, by task
   tr: { points: [], job: null, running: null },  // the training: its progress, the job when it is done and while it runs
   sets: new Map(),  // what compounds are used for, by their name in the selection: test or ignore; the others are for training
+  weights: new Map(),  // the weights of the compounds that do not count once in chi squared, by their name in the selection
   cont: null,     // the training that the next one continues: { job, label, individuals }, individuals 0 without a population
   kinds: { key: "", list: [] },  // the kinds of parameters that the force field with this reference offers
   kindsAsked: 0,  // counts the times the kinds were asked for, to drop answers that come too late
@@ -47,6 +48,7 @@ const state = {
 const SORT_COLUMNS = {
   name: { head: "Name", value: m => m.name || m.iupac || "" },
   use: { head: "Used for", value: m => Object.keys(SET_NAMES).indexOf(state.sets.get(selectionName(m)) || "train") },
+  weight: { head: "Weight", value: m => state.weights.get(selectionName(m)) ?? 1, number: true },
   formula: { head: "Formula", value: m => m.formula || "" },
   natom: { head: "Atoms", value: m => m.natom, number: true },
   charge: { head: "Charge", value: m => m.charge, number: true },
@@ -155,6 +157,8 @@ function compoundTable() {
       el("td", { class: "tick" }, el("input", { type: "checkbox", checked: set !== "ignore", data: { tick: String(index) }, "aria-label": "Use " + (m.name || m.iupac) })),
       el("td", {}, m.name || m.iupac, bad ? el("span", { class: "pill bad ml8" }, "problem") : ""),
       el("td", {}, el("button", { class: "btn small use " + set, type: "button", data: { use: String(index) }, title: "Click to change: training, testing or not used" }, SET_NAMES[set])),
+      el("td", { class: "n" }, el("input", { class: "weight", type: "number", min: "0", step: "any", value: String(state.weights.get(selectionName(m)) ?? 1), disabled: set === "ignore",
+        data: { cweight: String(index) }, title: "The compound counts in chi squared as if it were this many times in its data set", "aria-label": "Weight of " + (m.name || m.iupac) })),
       el("td", { class: "num" }, m.formula),
       el("td", { class: "n" }, String(m.natom)), el("td", { class: "n" }, String(m.charge)), el("td", { class: "n" }, String(m.fragments.length)),
       el("td", { class: "n" }, String(m.experiments)), el("td", {}, m.methods.join(", "))));
@@ -179,10 +183,45 @@ function chosenSets() {
   return { ...sets, train: names.size - sets.test.length - sets.ignore.length };
 }
 
+/**
+ * The weights of the compounds that are used and do not count once.
+ * @returns {object} The weights by the names of the compounds in the selection.
+ */
+function chosenWeights() {
+  const names = new Set(state.data.molecules.map(selectionName)), weights = {};
+  for (const [name, weight] of state.weights) if (names.has(name) && state.sets.get(name) !== "ignore") weights[name] = weight;
+  return weights;
+}
+
+/**
+ * Give a compound another weight: it counts in chi squared as if it were that many times in its
+ * data set. A compound with weight zero is not used, as train_ff does.
+ * @param {object} molecule The compound.
+ * @param {Element} input   The field with the weight.
+ */
+function setWeight(molecule, input) {
+  const name = selectionName(molecule), weight = Number(input.value);
+  if (input.value.trim() === "" || !isFinite(weight) || weight < 0) {
+    toast("The weight of a compound is a number above zero.");
+    input.value = String(state.weights.get(name) ?? 1);
+    return;
+  }
+  if (weight === 0) {
+    toast(`${molecule.name || name} has weight zero: it is not used.`);
+    state.weights.delete(name);
+    tick([molecule], false);
+    return;
+  }
+  if (weight === 1) state.weights.delete(name); else state.weights.set(name, weight);
+  // The table stays as it is, such that the next field can be filled in
+  setsNote();
+}
+
 /** Tell how many compounds are for training, for testing and not used, and what follows from that for the form. */
 function setsNote() {
-  const sets = chosenSets(), byHand = sets.test.length > 0 || ownSelection();
-  $("#mpw-sets").textContent = `${sets.train} for training` + (byHand ? `, ${sets.test.length} for testing` : "") + (sets.ignore.length ? `, ${sets.ignore.length} not used` : "");
+  const sets = chosenSets(), byHand = sets.test.length > 0 || ownSelection(), weighted = Object.keys(chosenWeights()).length;
+  $("#mpw-sets").textContent = `${sets.train} for training` + (byHand ? `, ${sets.test.length} for testing` : "") + (sets.ignore.length ? `, ${sets.ignore.length} not used` : "")
+    + (weighted ? `, ${weighted} with a weight that is not one` : "");
   // Compounds for testing are chosen by hand or drawn as a part, not both
   $("#tr-test").disabled = byHand;
   $("#tr-testnote").hidden = !byHand;
@@ -288,7 +327,7 @@ function saveSelection(button) {
   alertBox("");
   // The file is named after the molprop file it belongs to
   const name = (state.file.label || "selection").replace(/\.[A-Za-z0-9]+$/, "") + ".dat";
-  saveFile(button, "/selection", {}, "Saving…", name, { described: state.file.described, sets: { test: sets.test, ignore: sets.ignore } });
+  saveFile(button, "/selection", {}, "Saving…", name, { described: state.file.described, sets: { test: sets.test, ignore: sets.ignore }, weights: chosenWeights() });
 }
 
 /**
@@ -303,6 +342,7 @@ async function openSelection(file) {
   try {
     const read = await (await call("/selection/read", { method: "POST", json: { described: state.file.described, text: await file.text() } })).json();
     state.sets = new Map([...read.sets.test.map(name => [name, "test"]), ...read.sets.ignore.map(name => [name, "ignore"])]);
+    state.weights = new Map(Object.entries(read.weights || {}));
     // The monomers of the compounds that are used are those that are ticked
     const chosen = new Set();
     for (const m of state.data.molecules) if (state.sets.get(selectionName(m)) !== "ignore") for (const part of m.monomers || []) chosen.add(part);
@@ -318,7 +358,13 @@ async function openSelection(file) {
         + read.unknown.join(", ") + (read.unknown_count > read.unknown.length ? " and others" : "") + ".");
     }
     if (read.invalid) problems.push(`${read.invalid} ${read.invalid === 1 ? "line was" : "lines were"} not understood, the first is "${read.first_invalid}".`);
-    note.textContent = `${file.name}: ${read.train} for training, ${read.test} for testing` + (read.ignore ? `, ${read.ignore} of the molprop file not used` : "") + ". " + problems.join(" ");
+    if (read.zero_count) {
+      problems.push(`${read.zero_count} ${read.zero_count === 1 ? "compound has" : "compounds have"} weight zero and ${read.zero_count === 1 ? "is" : "are"} not used: `
+        + read.zero.join(", ") + (read.zero_count > read.zero.length ? " and others" : "") + ".");
+    }
+    const weighted = state.weights.size;
+    note.textContent = `${file.name}: ${read.train} for training, ${read.test} for testing` + (read.ignore ? `, ${read.ignore} of the molprop file not used` : "")
+      + (weighted ? `, ${weighted} with a weight that is not one` : "") + ". " + problems.join(" ");
     note.className = "fine " + (problems.length ? "warntext" : "muted");
     note.hidden = false;
     toast("Opened " + file.name);
@@ -824,7 +870,10 @@ function compared(job, source = "", forcefield = null) {
     for (const [dataset, values] of Object.entries(result.statistics)) for (const [property, v] of Object.entries(values)) row(property, dataset, v);
   }
   table.append(body);
-  $("#ev-ncomp").textContent = `${result.compounds.length} ${result.compounds.length === 1 ? "compound" : "compounds"}`;
+  // What train_ff says the compounds count for, if it is not once
+  const weighted = result.compounds.filter(c => typeof c.weight === "number" && c.weight !== 1).length;
+  $("#ev-ncomp").textContent = `${result.compounds.length} ${result.compounds.length === 1 ? "compound" : "compounds"}`
+    + (weighted ? `, ${weighted} with a weight that is not one` : "");
   const select = $("#ev-plotsel");
   select.textContent = "";
   for (const name of files) select.append(el("option", { value: name }, PLOT_NAMES[name]));
@@ -837,7 +886,8 @@ function compared(job, source = "", forcefield = null) {
   const compounds = $("#ev-compsel");
   compounds.textContent = "";
   result.compounds.forEach((c, index) => {
-    if (c.points > 0) compounds.append(el("option", { value: String(index) }, `${c.name} (${c.dataset}, ${c.points} structures)`));
+    const weight = typeof c.weight === "number" && c.weight !== 1 ? `weight ${c.weight}, ` : "";
+    if (c.points > 0) compounds.append(el("option", { value: String(index) }, `${c.name} (${c.dataset}, ${weight}${c.points} structures)`));
   });
   state.ev.compounds = new Map();
   $("#ev-comp").hidden = !compounds.options.length;
@@ -902,7 +952,10 @@ function selectionNote() {
   if (!ownSelection()) {
     note.textContent = "The compounds that are ticked in the table, for training or for testing as it says.";
   } else {
+    const weighted = Object.keys(read.weights || {}).length;
     note.textContent = `${read.train} for training, ${read.test} for testing, ${read.ignore} of the molprop file not used.` +
+      (weighted ? ` ${weighted} ${weighted === 1 ? "compound has" : "compounds have"} a weight that is not one.` : "") +
+      (read.zero_count ? ` ${read.zero_count} ${read.zero_count === 1 ? "compound has" : "compounds have"} weight zero, train_ff does not use ${read.zero_count === 1 ? "it" : "them"}.` : "") +
       (read.unknown_count ? ` ${read.unknown_count} ${read.unknown_count === 1 ? "name is" : "names are"} not in the molprop file, such as ${read.unknown[0]}; train_ff leaves them out.` : "") +
       " The table of compounds is not used.";
   }
@@ -919,7 +972,7 @@ async function openOwnSelection(file) {
     if (file.size > 16 * 1048576) throw new Error("it is larger than 16 MB");
     const text = await file.text();
     const read = await (await call("/selection/read", { method: "POST", json: { described: state.file.described, text } })).json();
-    if (read.invalid) throw new Error(`${read.invalid} ${read.invalid === 1 ? "line is" : "lines are"} not the name of a compound, a bar and Train, Test or Ignore, such as “${read.first_invalid}”`);
+    if (read.invalid) throw new Error(`${read.invalid} ${read.invalid === 1 ? "line is" : "lines are"} not the name of a compound, a bar and Train, Test or Ignore, with after another bar the weight of the compound if it has one, such as “${read.first_invalid}”`);
     if (read.train < 1) throw new Error("no compound of the molprop file is for training");
     state.userSel = { name: file.name, text, read };
     const option = $('#ev-sel option[value="file"]');
@@ -948,7 +1001,12 @@ async function comparison() {
   if (!forcefield) { toast("Choose a force field file first."); return null; }
   const molprop = { file: state.file.file, described: state.file.described };
   if (own) molprop.selection = state.userSel.text;
-  else if (sets.test.length || sets.ignore.length) molprop.sets = { test: sets.test, ignore: sets.ignore };
+  else {
+    if (sets.test.length || sets.ignore.length) molprop.sets = { test: sets.test, ignore: sets.ignore };
+    // The compounds that count more or less than once
+    const weights = chosenWeights();
+    if (Object.keys(weights).length) molprop.weights = weights;
+  }
   return { task: "evaluate", forcefield, observables, molprop };
 }
 
@@ -1488,6 +1546,7 @@ function show(label, data) {
   state.data = data;
   state.picked = -1;
   state.sets = new Map();
+  state.weights = new Map();
   state.property = "";
   state.cont = null;
   continueNote();
@@ -1753,9 +1812,15 @@ export function startMolprops(told) {
     const button = e.target.closest("button[data-set]");
     if (button && state.data) useFor(compoundsShown().map(shown => shown.molecule), button.dataset.set);
   });
+  $("#mpw-table").addEventListener("change", e => {
+    const field = e.target.closest("input[data-cweight]");
+    if (field && state.data) setWeight(state.data.molecules[+field.dataset.cweight], field);
+  });
   $("#mpw-table").addEventListener("click", e => {
     const sorter = e.target.closest("button[data-sort]");
     if (sorter) { sortBy(sorter.dataset.sort); return; }
+    // A weight is filled in without choosing the compound
+    if (e.target.closest("input[data-cweight]")) return;
     // The boxes: one compound, or all that the table shows
     const box = e.target.closest("input[data-tick]"), all = e.target.closest("input[data-all]");
     if (box) { tick([state.data.molecules[+box.dataset.tick]], box.checked); return; }
