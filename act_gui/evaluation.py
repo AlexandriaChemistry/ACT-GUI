@@ -20,6 +20,7 @@ described it, and are checked before they are written in the selection.
 """
 from __future__ import annotations
 
+import math
 import os
 import random
 import re
@@ -152,6 +153,9 @@ MAX_SELECTION_SIZE = 16 * 1024 * 1024
 SELECTION_STATUS = {"Train": "train", "Test": "test", "Ignore": "ignore"}
 ## The most names that are listed of those that are not in the molprop file
 MAX_UNKNOWN = 20
+## The weight of a compound in a selection file, as alexandria reads it: a
+## decimal number, with or without an exponent, in the digits 0 to 9 only
+WEIGHT_PATTERN = re.compile(r"[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?\Z")
 
 
 def options(chosen: Any, weights: Any = None) -> Dict[str, Any]:
@@ -288,8 +292,47 @@ def without_monomers(molecules: Any, chosen: Any, every: bool = False) -> List[s
     return left_out
 
 
+def selection_fields(line: str) -> List[str]:
+    """!
+    @brief The fields of a line of a selection file: the name of the
+    compound, what it is used for and, if it is given, its weight.
+    @param line The line, without its end.
+    @return The fields without the spaces around them. A bar at the end of
+    the line starts no field, as in alexandria.
+    """
+    fields = line.split("|")
+    if len(fields) > 1 and fields[-1] == "":
+        fields.pop()
+    return [field.strip() for field in fields]
+
+
+def read_weight(field: str) -> Optional[float]:
+    """!
+    @brief The weight of a compound in a selection file, as alexandria
+    reads it.
+    @param field The text of the field.
+    @return The weight, None if the text is not a decimal number that is
+    zero or larger.
+    """
+    if not WEIGHT_PATTERN.match(field):
+        return None
+    weight = float(field)
+    return weight if math.isfinite(weight) and weight >= 0 else None
+
+
+def weight_text(weight: float) -> str:
+    """!
+    @brief The weight of a compound as it is written in a selection file.
+    @param weight The weight.
+    @return The number with all its digits: 50 and not 50.0.
+    """
+    if weight == int(weight) and abs(weight) < 1e15:
+        return str(int(weight))
+    return repr(float(weight))
+
+
 def selection(molecules: Any, test: float = 0.0, sets: Any = None,
-              seed: Optional[int] = None) -> str:
+              seed: Optional[int] = None, weights: Any = None) -> str:
     """!
     @brief The selection of compounds for train_ff: all of them, unless
     the user chose otherwise.
@@ -306,12 +349,18 @@ def selection(molecules: Any, test: float = 0.0, sets: Any = None,
     @param seed      The seed with which the compounds for testing are
     drawn, None for the one that is always used, such that the same file
     gives the same compounds.
+    @param weights   The weights of the compounds that do not count once,
+    by their names in the selection: numbers above zero. A compound with
+    weight w counts in chi squared as if it were w times in its data set.
+    None for none.
     @return The text of the selection file, one line for each compound
-    that is used.
+    that is used: its name, a bar and Train or Test, and for a compound
+    with a weight that is not one a bar and the weight.
     @throws EvaluationError if there are no compounds, if a name cannot be
     written in the file, if a name that was chosen is not in the file or
     is in both sets, if compounds for testing are given by hand and as a
-    part, or if no compound is left for training.
+    part, if a weight is no number above zero, or if no compound is left
+    for training.
     """
     if not isinstance(molecules, Sequence) or isinstance(molecules, (str, bytes)) \
             or not molecules:
@@ -352,6 +401,23 @@ def selection(molecules: Any, test: float = 0.0, sets: Any = None,
     if by_hand["test"] and test > 0:
         raise EvaluationError("Give the compounds for testing by hand or as a part of all, "
                               "not both")
+    factors: Dict[str, float] = {}
+    if weights is not None:
+        if not isinstance(weights, Mapping) or len(weights) > MAX_COMPOUNDS:
+            raise EvaluationError("The weights of the compounds are given by the names of "
+                                  "the compounds")
+        for name, weight in weights.items():
+            if not isinstance(name, str) or name not in seen:
+                raise EvaluationError("The molprop file has no compound %r"
+                                      % (str(name)[:60],))
+            # alexandria does not use a compound with weight zero: here it
+            # is left out by saying so
+            if isinstance(weight, bool) or not isinstance(weight, (int, float)) \
+                    or not math.isfinite(weight) or weight <= 0:
+                raise EvaluationError("The weight of compound %s must be a number above zero; "
+                                      "a compound that should not count is not used" % name)
+            if weight != 1:
+                factors[name] = float(weight)
     used = [name for name in names if name not in by_hand["ignore"]]
     testing = set(by_hand["test"])
     if test > 0 and len(used) > 1:
@@ -361,7 +427,8 @@ def selection(molecules: Any, test: float = 0.0, sets: Any = None,
                    .sample(range(len(used)), number)}
     if len(testing) >= len(used):
         raise EvaluationError("No compound is left to train on")
-    return "".join("%s|%s\n" % (name, "Test" if name in testing else "Train")
+    return "".join("%s|%s%s\n" % (name, "Test" if name in testing else "Train",
+                                  "|" + weight_text(factors[name]) if name in factors else "")
                    for name in used)
 
 
@@ -374,8 +441,8 @@ def selection_file(molecules: Any, spec: Any, test: float = 0.0) -> str:
     @param spec      The choices, an object that may have "sets", see
     selection(), "monomers" with "names", the monomers that are chosen, and
     "every", whether all monomers of a complex have to be chosen instead of
-    one, and "seed", a whole number with which the compounds for testing
-    are drawn.
+    one, "seed", a whole number with which the compounds for testing
+    are drawn, and "weights", the weights of compounds, see selection().
     @param test      The part of the compounds that is kept for testing.
     @return The text of the file.
     @throws EvaluationError if the choices are not understood or leave
@@ -412,18 +479,20 @@ def selection_file(molecules: Any, spec: Any, test: float = 0.0) -> str:
     if seed is not None and (isinstance(seed, bool) or not isinstance(seed, int)
                              or not 0 <= seed <= MAX_SEED):
         raise EvaluationError("The seed is a whole number between 0 and %d" % MAX_SEED)
-    return selection(molecules, test, sets, seed)
+    return selection(molecules, test, sets, seed, spec.get("weights"))
 
 
 def read_selection(molecules: Any, text: Any) -> Dict[str, Any]:
     """!
     @brief Read a selection file of the user for the compounds of a molprop
     file, as alexandria reads it: a line has the name of a compound, a bar
-    and Train, Test or Ignore; the name is the IUPAC name of the compound
+    and Train, Test or Ignore, and it may have another bar and the weight
+    of the compound, a number; the name is the IUPAC name of the compound
     or its name in the molprop file; of a dimer the two compounds may be in
     the other order than in the molprop file; the first line of a compound
     counts. A compound of the molprop file that is not in the selection is
-    not used.
+    not used, and neither is a compound with weight zero or with a weight
+    that is not a number that is zero or larger.
     @param molecules The compounds of the molprop file as edit_mp describes
     them.
     @param text      The content of the selection file.
@@ -431,8 +500,13 @@ def read_selection(molecules: Any, text: Any) -> Dict[str, Any]:
     are not used as selection() takes them, the numbers "train", "test"
     and "ignore" of compounds of the molprop file, "unknown", the first
     names of the selection that the molprop file does not have, with their
-    number "unknown_count", and "invalid", the number of lines that were
-    not understood, with the first of them in "first_invalid".
+    number "unknown_count", "invalid", the number of lines that were
+    not understood, with the first of them in "first_invalid", "weights",
+    the weights of the compounds that are used and do not count once, as
+    selection() takes them, "zero", the first compounds that are not
+    used because their weight is zero, with their number "zero_count", and
+    "wrong", the first compounds that are not used because their weight is
+    not a number that is zero or larger, with their number "wrong_count".
     @throws EvaluationError if the text is too long or is no text, or if
     the selection has none of the compounds of the molprop file.
     """
@@ -470,21 +544,37 @@ def read_selection(molecules: Any, text: Any) -> Dict[str, Any]:
     unknown: List[str] = []
     invalid = 0
     first_invalid = ""
+    weights: Dict[str, float] = {}
+    zero: List[str] = []
+    wrong: List[str] = []
     for line in text.splitlines():
-        line = line.strip()
-        if not line:
+        if not line.strip():
             continue
-        fields = [field.strip() for field in line.split("|")]
-        if len(fields) != 2 or not fields[0] or fields[1] not in SELECTION_STATUS:
+        fields = selection_fields(line)
+        if len(fields) not in (2, 3) or not fields[0] or fields[1] not in SELECTION_STATUS:
             invalid += 1
-            first_invalid = first_invalid or line[:80]
+            first_invalid = first_invalid or line.strip()[:80]
             continue
+        # alexandria does not use a compound with a weight that it cannot
+        # read, and warns
+        weight = read_weight(fields[2]) if len(fields) == 3 else 1.0
         found = lookup.get(fields[0])
         if found is None:
             if fields[0] not in unknown:
                 unknown.append(fields[0])
         elif found not in status:
-            status[found] = SELECTION_STATUS[fields[1]]
+            use = SELECTION_STATUS[fields[1]]
+            if weight is None:
+                if use != "ignore":
+                    wrong.append(found)
+                use = "ignore"
+            elif weight == 0 and use != "ignore":
+                # As alexandria: not used, and said so
+                zero.append(found)
+                use = "ignore"
+            status[found] = use
+            if weight is not None and weight != 1 and use != "ignore":
+                weights[found] = weight
     if not status:
         raise EvaluationError(
             "The selection file has none of the compounds of the molprop file"
@@ -498,7 +588,10 @@ def read_selection(molecules: Any, text: Any) -> Dict[str, Any]:
     return {"sets": sets, "train": len(names) - len(sets["test"]) - len(sets["ignore"]),
             "test": len(sets["test"]), "ignore": len(sets["ignore"]),
             "unknown": [name[:MAX_NAME_LENGTH] for name in unknown[:MAX_UNKNOWN]],
-            "unknown_count": len(unknown), "invalid": invalid, "first_invalid": first_invalid}
+            "unknown_count": len(unknown), "invalid": invalid, "first_invalid": first_invalid,
+            "weights": {name: weights[name] for name in names if name in weights},
+            "zero": zero[:MAX_UNKNOWN], "zero_count": len(zero),
+            "wrong": wrong[:MAX_UNKNOWN], "wrong_count": len(wrong)}
 
 
 def digest(data: Any) -> Any:
@@ -515,9 +608,14 @@ def digest(data: Any) -> Any:
     compounds = []
     for molecule in _molecules(data):
         points = molecule.get("interaction_energies")
-        compounds.append({"name": molecule.get("name", ""),
-                          "dataset": molecule.get("dataset", ""),
-                          "points": len(points) if isinstance(points, Mapping) else 0})
+        compound = {"name": molecule.get("name", ""),
+                    "dataset": molecule.get("dataset", ""),
+                    "points": len(points) if isinstance(points, Mapping) else 0}
+        # What the compound counts for, of a train_ff that knows weights
+        weight = molecule.get("weight")
+        if isinstance(weight, (int, float)) and not isinstance(weight, bool):
+            compound["weight"] = weight
+        compounds.append(compound)
     statistics = {}
     for dataset, values in (data.get("statistics") or {}).items():
         if isinstance(values, Mapping) and values:
@@ -809,14 +907,18 @@ def structure_file(paths: Sequence["os.PathLike[str]"], name: str, datafile: str
 def user_selection(molecules: Any, text: Any) -> str:
     """!
     @brief A selection file of the user, for train_ff as it is: each line
-    the name of a compound, a bar and Train, Test or Ignore. Names that the
-    molprop file does not have are kept, train_ff leaves them out.
+    the name of a compound, a bar and Train, Test or Ignore, and if the
+    compound has a weight another bar and that number. Names that the
+    molprop file does not have are kept, train_ff leaves them out, as it
+    does with compounds that have weight zero. A compound with a weight
+    that is not a number that is zero or larger is not used, as train_ff
+    does with a warning: its line says Ignore.
     @param molecules The compounds of the molprop file as edit_mp describes them.
     @param text      The content of the file.
     @return The lines, without the empty ones and the spaces around the
     fields.
-    @throws EvaluationError if a line is no such line, or if no compound of
-    the molprop file is for training.
+    @throws EvaluationError if a line is no such line, or if no compound
+    of the molprop file is for training.
     """
     if not isinstance(text, str):
         raise EvaluationError("The selection file must be text")
@@ -827,12 +929,20 @@ def user_selection(molecules: Any, text: Any) -> str:
     for number, line in enumerate(text.splitlines(), start=1):
         if not line.strip():
             continue
-        fields = [field.strip() for field in line.split("|")]
-        if len(fields) != 2 or not fields[0] or fields[1] not in SELECTION_STATUS \
+        fields = selection_fields(line)
+        if len(fields) not in (2, 3) or not fields[0] or fields[1] not in SELECTION_STATUS \
                 or len(fields[0]) > MAX_NAME_LENGTH:
             raise EvaluationError("Line %d of the selection file is not the name of a compound, "
-                                  "a bar and Train, Test or Ignore: %r" % (number, line[:80]))
-        lines.append("%s|%s\n" % (fields[0], fields[1]))
+                                  "a bar and Train, Test or Ignore, with after another bar the "
+                                  "weight of the compound if it has one: %r"
+                                  % (number, line[:80]))
+        weight = read_weight(fields[2]) if len(fields) == 3 else 1.0
+        if weight is None:
+            # Said so in what read_selection tells of the file
+            lines.append("%s|Ignore\n" % fields[0])
+        else:
+            lines.append("%s|%s%s\n" % (fields[0], fields[1],
+                                        "" if weight == 1 else "|" + weight_text(weight)))
     try:
         read = read_selection(molecules, "".join(lines))
     except EvaluationError:

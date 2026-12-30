@@ -602,7 +602,8 @@ def create_app(settings: Settings, run: Optional[Callable[..., Any]] = None,
         job that read the molprop file, and the choices: "sets" with the
         compounds for testing and those that are not used, "monomers" to
         choose compounds by what they consist of, "test" for a part that
-        is drawn for testing and "seed" for that draw.
+        is drawn for testing, "seed" for that draw and "weights" with the
+        weights of the compounds that do not count once.
         @return The file, with a line for each compound that is used.
         """
         try:
@@ -630,9 +631,10 @@ def create_app(settings: Settings, run: Optional[Callable[..., Any]] = None,
         @param request The request, with a JSON object: "described", the
         job that read the molprop file, and "text", the content of the
         selection file.
-        @return The compounds for testing and those that are not used, as
-        a request for a calculation or for a selection file takes them,
-        and what of the selection file could not be used.
+        @return The compounds for testing and those that are not used, and
+        the weights of compounds, as a request for a calculation or for a
+        selection file takes them, and what of the selection file could
+        not be used.
         """
         # Not more than a selection file can be, whatever is sent
         try:

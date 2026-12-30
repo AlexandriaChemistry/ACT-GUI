@@ -1475,10 +1475,28 @@ class ApiTest(unittest.TestCase):
         self.assertEqual("finished", job["status"], job["error"])
         self.assertEqual("water#water|Train\nmethanol#water|Test\n",
                          self.run.calls[-1]["options"]["sel"].read_text())
+        # With the weights of the compounds in it
+        weighted = dict(mine, molprop=dict(
+            mine["molprop"], selection="water#water|Train|50\nmethanol#water | Test | 2.5e-1\n"))
+        job = done(post(weighted))
+        self.assertEqual("finished", job["status"], job["error"])
+        self.assertEqual("water#water|Train|50\nmethanol#water|Test|0.25\n",
+                         self.run.calls[-1]["options"]["sel"].read_text())
+        # A compound with a weight that cannot be read is not used
+        wrong_weight = dict(mine, molprop=dict(
+            mine["molprop"], selection="water#water|Train\nmethanol#water|Test|many\n"))
+        job = done(post(wrong_weight))
+        self.assertEqual("finished", job["status"], job["error"])
+        self.assertEqual("water#water|Train\nmethanol#water|Ignore\n",
+                         self.run.calls[-1]["options"]["sel"].read_text())
         ncalls = len(self.run.calls)
         for wrong in (dict(mine["molprop"], selection="water#water|Maybe\n"),
                       dict(mine["molprop"], selection="methanol#water|Test\n"),
                       dict(mine["molprop"], selection=3),
+                      dict(mine["molprop"], selection="water#water|Train|many\n"),
+                      dict(mine["molprop"], selection="water#water|Train|-2\n"),
+                      dict(mine["molprop"], selection="water#water|Train|0\n"),
+                      dict(mine["molprop"], weights={"water#water": 2}),
                       dict(mine["molprop"], sets={"test": ["methanol#water"]})):
             answer = post(dict(mine, molprop=wrong))
             self.assertEqual(400, answer.status_code, wrong)
@@ -1527,8 +1545,16 @@ class ApiTest(unittest.TestCase):
         drawn = ask(test=0.5, seed=3)
         self.assertEqual(200, drawn.status_code, drawn.text)
         self.assertEqual(1, drawn.text.count("|Test"))
+        # The weights of the compounds that do not count once
+        self.assertEqual("water#water|Train|50\nmethanol#water|Test|0.25\n",
+                         ask(sets={"test": ["methanol#water"]},
+                             weights={"water#water": 50, "methanol#water": 0.25}).text)
+        self.assertEqual("water#water|Train\nmethanol#water|Train\n",
+                         ask(weights={"water#water": 1}).text)
         for wrong in ({"sets": {"test": ["acetone"]}}, {"monomers": {"names": ["acetone"]}},
                       {"test": 0.9}, {"test": "half"}, {"seed": "x"},
+                      {"weights": {"water#water": 0}}, {"weights": {"acetone": 2}},
+                      {"weights": {"water#water": "2"}}, {"weights": [2]},
                       {"sets": {"ignore": ["water#water", "methanol#water"]}}):
             self.assertEqual(400, ask(**wrong).status_code, wrong)
         # Only for a file that was read, and with the key
@@ -1644,6 +1670,47 @@ class ApiTest(unittest.TestCase):
         self.assertEqual("water#water|Train\nmethanol#water|Test\n", saved.text)
         self.assertEqual({"test": [], "ignore": ["methanol#water"]},
                          read("water#water|Train\n").json()["sets"])
+        self.assertEqual(({}, 0), (told["weights"], told["zero_count"]))
+        # The weights of the compounds are read, and a calculation and a
+        # saved file get them
+        told = read("methanol#water|Test|0.25\nwater#water|Train|50\n").json()
+        self.assertEqual({"water#water": 50.0, "methanol#water": 0.25}, told["weights"])
+        job = done(client.post("/api/jobs", headers=self.headers, json={
+            "task": "evaluate", "forcefield": {"default": True}, "observables": ["inter"],
+            "molprop": {"file": molprop, "described": described, "sets": told["sets"],
+                        "weights": told["weights"]}}))
+        self.assertEqual("finished", job["status"], job["error"])
+        self.assertEqual("water#water|Train|50\nmethanol#water|Test|0.25\n",
+                         self.run.calls[-1]["options"]["sel"].read_text())
+        saved = client.post("/api/selection", headers=self.headers,
+                            json={"described": described, "sets": told["sets"],
+                                  "weights": told["weights"]})
+        self.assertEqual("water#water|Train|50\nmethanol#water|Test|0.25\n", saved.text)
+        # Weights alone, without compounds for testing or left out
+        job = done(client.post("/api/jobs", headers=self.headers, json={
+            "task": "evaluate", "forcefield": {"default": True}, "observables": ["inter"],
+            "molprop": {"file": molprop, "described": described,
+                        "weights": {"methanol#water": 3}}}))
+        self.assertEqual("water#water|Train\nmethanol#water|Train|3\n",
+                         self.run.calls[-1]["options"]["sel"].read_text())
+        # A compound with weight zero is not used, and that is told
+        told = read("methanol#water|Train|0\nwater#water|Train|2\n").json()
+        self.assertEqual(({"test": [], "ignore": ["methanol#water"]}, {"water#water": 2.0},
+                          ["methanol#water"], 1),
+                         (told["sets"], told["weights"], told["zero"], told["zero_count"]))
+        # And so is a compound with a weight that is no number
+        told = read("methanol#water|Train|many\nwater#water|Train\n").json()
+        self.assertEqual(({"test": [], "ignore": ["methanol#water"]}, {}, ["methanol#water"], 1, 0),
+                         (told["sets"], told["weights"], told["wrong"], told["wrong_count"],
+                          told["invalid"]))
+        ncalls = len(self.run.calls)
+        answer = client.post("/api/jobs", headers=self.headers, json={
+            "task": "evaluate", "forcefield": {"default": True}, "observables": ["inter"],
+            "molprop": {"file": molprop, "described": described,
+                        "weights": {"methanol#water": 0}}})
+        self.assertEqual(400, answer.status_code)
+        self.assertIn("weight", answer.json()["detail"])
+        self.assertEqual(ncalls, len(self.run.calls))
         for wrong in ("acetone|Train\n", "", 3, None, ["water#water|Train"]):
             self.assertEqual(400, read(wrong).status_code, wrong)
         for wrong in ("nosuchjob", 3, None):
