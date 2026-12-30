@@ -289,6 +289,37 @@ there. For a compound with several structures, such as a
 dimer, a histogram shows which energies the reference and the force field
 have, for each term of the energy.
 
+For a compound that has an electrostatic potential in the molprop file,
+which programs for quantum chemistry compute at points around it for the
+fit of charges, the details under the table have the button *Electrostatic
+potential*. It runs `alexandria gentop -esp` with the force field that is
+chosen for the comparison, which reads the compound with its points from
+the molprop file and writes the potential of the quantum chemistry and that
+of the force field at each point in a JSON file. The page shows the
+compound in a 3D view within a surface that can be seen through, coloured
+from red where the potential is negative through white to blue where it is
+positive. *Quantum chemistry*, *Force field* and *Difference* (the force
+field minus the quantum chemistry) choose what colours the surface; the
+first two share their range of colours, so that they can be compared, and
+the difference has its own. The range is chosen such that nine in ten
+corners of the surface lie within it and can be changed, as can how far
+the surface can be seen through. A table gives the lowest and highest
+potential on the surface of each of the three, and the root mean square
+deviation and the mean signed error of the force field at the points.
+
+The potential is known at the points only, a few hundred to a few thousand
+in layers around the compound. The surface is therefore put where the
+points are: at the distance from the atoms, in Van der Waals radii of
+Bondi, that half of the points are closer than, typically 1.7 radii. The
+potential at a corner of the surface comes from the sixteen points closest
+to it, through a plane fitted to them with weights that decrease with the
+distance, which for the potential of point charges is within about four
+percent of the exact one. The server makes the surface
+(`act_gui/esp.py`), in a few tenths of a second for a small compound.
+This needs a version of ACT with `gentop -esp`, newer than 1.98; with an
+older one the page says so. A dimer has no such button: `gentop` reads the
+potential of one compound.
+
 The table of compounds says what each compound is used for: training,
 testing, or nothing. A click changes it for one compound, and the buttons
 above the table for all compounds that the table shows, which are those

@@ -25,6 +25,7 @@ from act_gui.settings import Settings
 from act_gui.tasks import TASKS
 from tests.test_jobs import FakeRun
 from tests.test_evaluation import ION_WATER
+from tests.test_esp import told as potential_of_water
 from tests.test_uploads import FF, MP, SDF
 
 
@@ -239,9 +240,9 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(["charges", "minimize", "nma", "simulate", "openmm", "dimer_scan",
                           "b2", "openmm_run", "ff_charges", "gen_ff", "geometry_ff", "ff_describe",
                           "ff_edit", "ff_shells", "ff_repair", "mp_describe", "mp_particles",
-                          "mp_clean", "evaluate", "train"],
+                          "mp_esp", "mp_clean", "evaluate", "train"],
                          names)
-        self.assertEqual(["molecule"] * 9 + ["forcefield"] * 6 + ["molprop"] * 5,
+        self.assertEqual(["molecule"] * 9 + ["forcefield"] * 6 + ["molprop"] * 6,
                          [task["workspace"] for task in tasks])
         # Only the training runs on several processes; the simulation, the
         # scan and the training tell how far they are
@@ -960,6 +961,108 @@ class ApiTest(unittest.TestCase):
             answer = self.client.post("/api/jobs", headers=self.headers, json=body)
             self.assertEqual(400, answer.status_code, body)
         self.assertEqual(ncalls, len(self.run.calls))
+
+    def test_potential_of_a_compound(self):
+        """!
+        @brief gentop reads one compound from the molprop file, through a
+        selection file with its name, and writes its electrostatic potential
+        in a file of its own, of which the surface with the potential
+        becomes the result of the job.
+        """
+        molprop = self.upload("mols.xml", "molprop", ION_WATER.encode()).json()["id"]
+        forcefield = self.upload("my.xml", "forcefield", FF).json()["id"]
+        body = {"task": "mp_esp", "forcefield": {"file": forcefield},
+                "potential": {"molprop": molprop, "compound": " water "}}
+        self.run.potential = potential_of_water()
+        answer = self.client.post("/api/jobs", headers=self.headers, json=body)
+        self.assertEqual(200, answer.status_code, answer.text)
+        job = self.wait(answer.json()["id"])
+        self.assertEqual("finished", job["status"], job["error"])
+        call = self.run.calls[-1]
+        self.assertEqual("gentop", call["command"])
+        options = call["options"]
+        self.assertEqual(self.settings.uploads_dir / (forcefield + ".xml"), options["ff"])
+        self.assertEqual(self.settings.uploads_dir / (molprop + ".xml"), options["charges"])
+        self.assertEqual(("selection.dat", "water|Train\n"),
+                         (options["sel"].name, options["sel"].read_text()))
+        self.assertEqual("esp.json", options["esp"].name)
+        self.assertEqual(options["sel"].parent, options["esp"].parent)
+        self.assertFalse(options["json"])
+        for name in ("f", "db", "c"):
+            self.assertNotIn(name, options)
+        result = job["result"]
+        self.assertEqual("water", result["name"])
+        found = result["calculations"][0]
+        self.assertEqual(["O", "H", "H"], [atom["element"] for atom in found["atoms"]])
+        corners = len(found["surface"]["vertices"]) // 3
+        self.assertGreater(corners, 1000)
+        self.assertEqual((corners, corners), (len(found["surface"]["qm"]),
+                                              len(found["surface"]["act"])))
+        # The file of gentop can be had as well
+        self.assertIn("esp", job["files"])
+
+        # A compound without potential, and a program that wrote no file
+        data = potential_of_water()
+        data["esp"]["molecules"][0]["calculations"] = []
+        for written, message in ((data, "no electrostatic potential for this compound"),
+                                 (None, "wrote no potential")):
+            self.run.potential = written
+            answer = self.client.post("/api/jobs", headers=self.headers, json=body)
+            job = self.wait(answer.json()["id"])
+            self.assertEqual("failed", job["status"])
+            self.assertIn(message, job["error"])
+
+        ncalls = len(self.run.calls)
+        potential = body["potential"]
+        wrong = [
+            {"task": "mp_esp", "potential": potential},
+            {"task": "mp_esp", "forcefield": {"file": forcefield}},
+            dict(body, potential="water"),
+            dict(body, potential=dict(potential, molprop=forcefield)),
+            dict(body, potential=dict(potential, molprop="nothing")),
+            dict(body, potential={"molprop": molprop}),
+            dict(body, potential=dict(potential, compound="")),
+            dict(body, potential=dict(potential, compound="   ")),
+            dict(body, potential=dict(potential, compound=7)),
+            dict(body, potential=dict(potential, compound="x" * 301)),
+            dict(body, potential=dict(potential, compound="water|Test")),
+            dict(body, potential=dict(potential, compound="water\nmethane")),
+            # The potential is that of one compound
+            dict(body, potential=dict(potential, compound="water#sodium")),
+            dict(body, options={"db": "water"}),
+            dict(body, options={"esp": "/tmp/esp.json"}),
+        ]
+        for request in wrong:
+            answer = self.client.post("/api/jobs", headers=self.headers, json=request)
+            self.assertEqual(400, answer.status_code, request)
+        self.assertEqual(ncalls, len(self.run.calls))
+
+    def test_potential_with_an_older_program(self):
+        """!
+        @brief A program without gentop -esp cannot show the potential,
+        which is told with the advice to install a newer one.
+        """
+        def older():
+            info = fake_program_info()
+            options = {name: option for name, option
+                       in info.commands["gentop"].options.items() if name != "esp"}
+            info.commands["gentop"] = SimpleNamespace(
+                options=options, has_option=lambda name: name in options)
+            return info
+        app = create_app(self.settings, run=self.run, program_info=older)
+        self.addCleanup(app.state.jobs.shutdown)
+        client = TestClient(app)
+        forcefield = client.post("/api/uploads", params={"kind": "forcefield", "name": "f.xml"},
+                                 content=FF, headers=self.headers).json()["id"]
+        molprop = client.post("/api/uploads", params={"kind": "molprop", "name": "m.xml"},
+                              content=MP, headers=self.headers).json()["id"]
+        answer = client.post("/api/jobs", headers=self.headers, json={
+            "task": "mp_esp", "forcefield": {"file": forcefield},
+            "potential": {"molprop": molprop, "compound": "water"}})
+        self.assertEqual(409, answer.status_code, answer.text)
+        self.assertIn("does not have the option -esp of gentop", answer.json()["detail"])
+        self.assertIn("install a newer version of ACT", answer.json()["detail"])
+        self.assertEqual([], self.run.calls)
 
     def test_geometry_with_an_older_program(self):
         """!

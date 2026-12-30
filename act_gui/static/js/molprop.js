@@ -17,6 +17,7 @@
 import { $, $$, addLibrary, alertBox, withoutDefault, call, clusterOptions, el, libraryChoice, num, pill, runTask, saveFile, saveMade, seg, session, toast, upload } from "./common.js";
 import { css, limits, markPoint, plot, resetZoom, zoomPlot } from "./plot.js";
 import { countExtras, drawExtras, hasClouds, shellsKey, wallKey, wallOf } from "./particles.js";
+import { closePotential, showPotential, startPotential } from "./esp.js";
 
 /** What the workspace knows. */
 const state = {
@@ -430,6 +431,47 @@ function compoundDetail() {
   }
   frag.append(body);
   countTable($("#mpw-dprop"), ["Property", "Values"], m.properties);
+  $("#mpw-esprow").hidden = !hasPotential(m);
+}
+
+/**
+ * Whether the electrostatic potential of a compound can be shown: the file
+ * has one for it, from quantum chemistry, and it is one compound.
+ * @param {object} molecule The compound as edit_mp describes it.
+ * @returns {boolean} True if it can.
+ */
+const hasPotential = molecule => (molecule.properties || {}).potential > 0 && (molecule.fragments || []).length <= 1;
+
+/** Whether a potential is being computed: one at a time. */
+let potentialBusy = false;
+
+/**
+ * Compute the electrostatic potential of the force field that is chosen
+ * for the compound of which the details are shown, and show it with that
+ * of the quantum chemistry on a surface around the compound.
+ */
+async function potential() {
+  const m = state.picked >= 0 && state.data ? state.data.molecules[state.picked] : null;
+  if (!m || !state.file || potentialBusy) return;
+  const button = $("#mpw-esp");
+  potentialBusy = true;
+  button.disabled = true;
+  try {
+    const forcefield = await chosenForcefield();
+    if (!forcefield) { alertBox("Choose the force field file first, under Compare or train a force field."); return; }
+    const label = $("#ev-ff").selectedOptions[0] ? $("#ev-ff").selectedOptions[0].textContent : "";
+    pill("mpw-esppill", "Computing the potential…");
+    const job = await runTask({ task: "mp_esp", forcefield, potential: { molprop: state.file.file, compound: selectionName(m) } });
+    pill("mpw-esppill", "");
+    // Another file may be open by now
+    if (state.data && state.data.molecules.includes(m)) showPotential(job.result, m.name || m.iupac, label);
+  } catch (e) {
+    pill("mpw-esppill", e.message === "The calculation was stopped" ? "" : "Failed", "bad");
+    if (e.message !== "The calculation was stopped") alertBox("The electrostatic potential could not be made. " + e.message);
+  } finally {
+    potentialBusy = false;
+    button.disabled = false;
+  }
 }
 
 /** Show the result of the validation. */
@@ -1574,6 +1616,8 @@ function show(label, data) {
   properties.append(el("option", { value: "" }, "All compounds"));
   for (const name of Object.keys(data.summary.properties || {})) properties.append(el("option", { value: name }, "With " + name));
   state.ev = null;
+  closePotential();
+  pill("mpw-esppill", "");
   $("#ev-result").hidden = true;
   $("#ev-calc").hidden = true;
   $("#ev-comp").hidden = true;
@@ -1768,6 +1812,8 @@ export function startMolprops(told) {
     if (b) filterByProperty(state.property === b.dataset.prop ? "" : b.dataset.prop);
   });
   $("#mpw-dclose").onclick = () => { state.picked = -1; compoundTable(); compoundDetail(); };
+  $("#mpw-esp").onclick = potential;
+  startPotential();
   // The structure of a calculation in the colours of the screen mode
   document.addEventListener("act-theme", () => {
     if (calcViewer) { calcViewer.setBackgroundColor(css("--stage")); calcViewer.render(); }

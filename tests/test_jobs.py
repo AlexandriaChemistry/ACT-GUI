@@ -10,6 +10,7 @@
 @file
 @brief Tests of the job engine, with a function in the place of act.run().
 """
+import json
 import tempfile
 import threading
 import time
@@ -49,6 +50,8 @@ class FakeRun:
         """
         self.calls = []
         self.release = threading.Event()
+        ## What gentop -esp writes, nothing if None
+        self.potential = None
 
     def __call__(self, command, *, workdir, timeout=None, stop=None, on_progress=None, **options):
         """!
@@ -84,6 +87,9 @@ class FakeRun:
             # A command that writes a force field
             options["o"].write_text("<alexandria_chemistry/>\n")
             files["o"] = [options["o"]]
+        if isinstance(options.get("esp"), Path) and self.potential is not None:
+            options["esp"].write_text(json.dumps(self.potential))
+            files["esp"] = [options["esp"]]
         return SimpleNamespace(data={"rmsd": {"value": 0.02, "unit": "nm"}}, files=files)
 
 
