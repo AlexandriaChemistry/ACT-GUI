@@ -457,9 +457,9 @@ class EvaluationTest(unittest.TestCase):
         """!
         @brief A compound can count more or less than once in chi squared:
         its weight is the third field of its line in a selection file, as
-        alexandria reads it. A weight of one is not written, a compound
-        with weight zero is not used, and a weight that is no number that
-        is zero or larger is an error.
+        alexandria reads it. A weight of one is not written, and a compound
+        with weight zero, or with a weight that is no number that is zero
+        or larger, is not used, which is told.
         """
         molecules = [{"name": "w2", "iupac": "water#water"}, {"name": "methanol#water"},
                      {"iupac": "ethanol"}, {"name": "propanol"}]
@@ -496,8 +496,9 @@ class EvaluationTest(unittest.TestCase):
             "ethanol|Train|1.0\npropanol|Train|\n")
         self.assertEqual({"water#water": 50.0, "methanol#water": 0.25}, read["weights"])
         self.assertEqual({"test": ["methanol#water"], "ignore": []}, read["sets"])
-        self.assertEqual((3, 1, 0, 0, [], 0), tuple(read[key] for key in (
-            "train", "test", "ignore", "invalid", "zero", "zero_count")))
+        self.assertEqual((3, 1, 0, 0, [], 0, [], 0), tuple(read[key] for key in (
+            "train", "test", "ignore", "invalid", "zero", "zero_count", "wrong",
+            "wrong_count")))
         # What was read is what is written again
         self.assertEqual("water#water|Train|50\nmethanol#water|Test|0.25\nethanol|Train\n"
                          "propanol|Train\n",
@@ -524,15 +525,34 @@ class EvaluationTest(unittest.TestCase):
                          (read["invalid"], read["first_invalid"], read["weights"]))
         for weight in ("-1", "-0.5", "many", "2x", "1,5", "nan", "inf", " ", "1 2", "0x10",
                        "1_0", "\u0661"):
+            # As alexandria, which warns: the compound is not used
             with self.subTest(weight=weight):
-                text = "water#water|Train\nethanol|Train|%s\n" % weight
-                with self.assertRaises(evaluation.EvaluationError) as caught:
-                    evaluation.read_selection(molecules, text)
-                self.assertIn("Line 2", str(caught.exception))
-                self.assertIn("ethanol", str(caught.exception))
-                with self.assertRaises(evaluation.EvaluationError) as caught:
-                    evaluation.user_selection(molecules, text)
-                self.assertIn("Line 2", str(caught.exception))
+                text = ("water#water|Train\nethanol|Train|%s\nwater#methanol|Test|%s\n"
+                        "propanol|Ignore|%s\nacetone|Train|%s\n" % ((weight,) * 4))
+                read = evaluation.read_selection(molecules, text)
+                self.assertEqual({"test": [], "ignore": ["methanol#water", "ethanol",
+                                                         "propanol"]}, read["sets"])
+                self.assertEqual((["ethanol", "methanol#water"], 2, [], 0, {}, 0),
+                                 tuple(read[key] for key in ("wrong", "wrong_count", "zero",
+                                                             "zero_count", "weights",
+                                                             "invalid")))
+                self.assertEqual((1, 0, 3, ["acetone"]), tuple(read[key] for key in (
+                    "train", "test", "ignore", "unknown")))
+                # train_ff gets the compounds as not used
+                self.assertEqual("water#water|Train\nethanol|Ignore\nwater#methanol|Ignore\n"
+                                 "propanol|Ignore\nacetone|Ignore\n",
+                                 evaluation.user_selection(molecules, text))
+        # Nothing to train on when the weight of the only compound for
+        # training cannot be read
+        with self.assertRaises(evaluation.EvaluationError) as caught:
+            evaluation.user_selection(molecules, "water#water|Train|many\nethanol|Test\n")
+        self.assertIn("training", str(caught.exception))
+        # Of many only the first are named
+        read = evaluation.read_selection(
+            [{"name": "m%d" % i} for i in range(31)],
+            "".join("m%d|Train|x\n" % i for i in range(30)) + "m30|Train\n")
+        self.assertEqual((evaluation.MAX_UNKNOWN, 30, 1),
+                         (len(read["wrong"]), read["wrong_count"], read["train"]))
 
         # A selection file of the user goes to train_ff with its weights
         self.assertEqual("water#water|Train|50\nmethanol#water|Test\nethanol|Train|0\n"

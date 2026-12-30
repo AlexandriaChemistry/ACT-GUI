@@ -2996,12 +2996,19 @@ class PageTest(unittest.TestCase):
             self.wait(lambda b: len(b.execute_script("return window.saved")) == 2)
             self.assertEqual(["methanol#methanol|Test|0.25", "methanol#water|Train|50"],
                              script("return window.saved")[1].splitlines())
-            # A weight that is no number: the file is not used
-            mine.write_text("methanol#water|Train|many\nwater#water|Train\n")
-            self.browser.find_element(By.ID, "sel-file").send_keys(str(mine))
-            self.wait(lambda b: "could not be read" in self.errors())
-            self.assertIn("the weight 'many' of methanol#water", self.errors())
-            self.assertEqual(["0.25", "50", "1"], weights())
+            # A weight that is no number: the compound is not used, as
+            # train_ff does with a warning
+            other = Path(tmp) / "wrong.dat"
+            other.write_text("methanol#water|Train|many\nwater#water|Train|3\n"
+                             "methanol#methanol|Test\n")
+            self.browser.find_element(By.ID, "sel-file").send_keys(str(other))
+            self.wait(lambda b: "wrong.dat" in b.find_element(By.ID, "sel-read").text)
+            self.assertEqual("", self.errors())
+            self.assertIn("1 compound has a weight that is not a number that is zero or larger "
+                          "and is not used: methanol#water.", self.text("#sel-read"))
+            self.assertEqual(["1", "1", "3"], weights())
+            self.assertEqual("1 for training, 1 for testing, 1 not used, "
+                             "1 with a weight that is not one", self.text("#mpw-sets"))
 
     @unittest.skipUnless(os.path.isdir(TESTDATA), "ACT_TESTDATA is not set")
     def test_9e_geometry_of_chosen_compounds(self):

@@ -362,6 +362,10 @@ async function openSelection(file) {
       problems.push(`${read.zero_count} ${read.zero_count === 1 ? "compound has" : "compounds have"} weight zero and ${read.zero_count === 1 ? "is" : "are"} not used: `
         + read.zero.join(", ") + (read.zero_count > read.zero.length ? " and others" : "") + ".");
     }
+    if (read.wrong_count) {
+      problems.push(`${read.wrong_count} ${read.wrong_count === 1 ? "compound has" : "compounds have"} a weight that is not a number that is zero or larger and ${read.wrong_count === 1 ? "is" : "are"} not used: `
+        + read.wrong.join(", ") + (read.wrong_count > read.wrong.length ? " and others" : "") + ".");
+    }
     const weighted = state.weights.size;
     note.textContent = `${file.name}: ${read.train} for training, ${read.test} for testing` + (read.ignore ? `, ${read.ignore} of the molprop file not used` : "")
       + (weighted ? `, ${weighted} with a weight that is not one` : "") + ". " + problems.join(" ");
@@ -956,6 +960,7 @@ function selectionNote() {
     note.textContent = `${read.train} for training, ${read.test} for testing, ${read.ignore} of the molprop file not used.` +
       (weighted ? ` ${weighted} ${weighted === 1 ? "compound has" : "compounds have"} a weight that is not one.` : "") +
       (read.zero_count ? ` ${read.zero_count} ${read.zero_count === 1 ? "compound has" : "compounds have"} weight zero, train_ff does not use ${read.zero_count === 1 ? "it" : "them"}.` : "") +
+      (read.wrong_count ? ` ${read.wrong_count} ${read.wrong_count === 1 ? "compound has" : "compounds have"} a weight that is not a number that is zero or larger, such as ${read.wrong[0]}: not used.` : "") +
       (read.unknown_count ? ` ${read.unknown_count} ${read.unknown_count === 1 ? "name is" : "names are"} not in the molprop file, such as ${read.unknown[0]}; train_ff leaves them out.` : "") +
       " The table of compounds is not used.";
   }

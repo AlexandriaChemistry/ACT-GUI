@@ -329,8 +329,9 @@ for training or for testing:
   compounds of the molprop file that the selection does not have are not
   used, and neither are compounds with weight zero. The page tells which
   names of the selection are not in the molprop file, which compounds
-  have weight zero and how many lines were not understood. A weight that
-  is not a number that is zero or larger is an error.
+  have weight zero and how many lines were not understood. A compound
+  with a weight that is not a number that is zero or larger is not used
+  either, as `train_ff` does with a warning, and the page tells which.
 
 A comparison or a training, on this computer or on the cluster, uses what
 the table says at that moment, so a selection that was opened or made here
@@ -341,7 +342,8 @@ the file first: every line a name, a bar and `Train`, `Test` or `Ignore`,
 with after another bar the weight of the compound if it has one,
 and at least one compound of the molprop file for training. The page
 tells how many compounds it has for training and for testing, how many
-have a weight, and which
+have a weight, how many are not used because their weight is zero or
+cannot be read (their lines get `Ignore`), and which
 names the molprop file does not have, which `train_ff` leaves out.
 
 Other programs can ask the server for the same file with a request to

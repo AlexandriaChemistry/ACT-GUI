@@ -1482,6 +1482,13 @@ class ApiTest(unittest.TestCase):
         self.assertEqual("finished", job["status"], job["error"])
         self.assertEqual("water#water|Train|50\nmethanol#water|Test|0.25\n",
                          self.run.calls[-1]["options"]["sel"].read_text())
+        # A compound with a weight that cannot be read is not used
+        wrong_weight = dict(mine, molprop=dict(
+            mine["molprop"], selection="water#water|Train\nmethanol#water|Test|many\n"))
+        job = done(post(wrong_weight))
+        self.assertEqual("finished", job["status"], job["error"])
+        self.assertEqual("water#water|Train\nmethanol#water|Ignore\n",
+                         self.run.calls[-1]["options"]["sel"].read_text())
         ncalls = len(self.run.calls)
         for wrong in (dict(mine["molprop"], selection="water#water|Maybe\n"),
                       dict(mine["molprop"], selection="methanol#water|Test\n"),
@@ -1691,9 +1698,11 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(({"test": [], "ignore": ["methanol#water"]}, {"water#water": 2.0},
                           ["methanol#water"], 1),
                          (told["sets"], told["weights"], told["zero"], told["zero_count"]))
-        answer = read("methanol#water|Train|many\nwater#water|Train\n")
-        self.assertEqual(400, answer.status_code)
-        self.assertIn("weight", answer.json()["detail"])
+        # And so is a compound with a weight that is no number
+        told = read("methanol#water|Train|many\nwater#water|Train\n").json()
+        self.assertEqual(({"test": [], "ignore": ["methanol#water"]}, {}, ["methanol#water"], 1, 0),
+                         (told["sets"], told["weights"], told["wrong"], told["wrong_count"],
+                          told["invalid"]))
         ncalls = len(self.run.calls)
         answer = client.post("/api/jobs", headers=self.headers, json={
             "task": "evaluate", "forcefield": {"default": True}, "observables": ["inter"],

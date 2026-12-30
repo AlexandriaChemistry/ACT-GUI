@@ -491,7 +491,8 @@ def read_selection(molecules: Any, text: Any) -> Dict[str, Any]:
     or its name in the molprop file; of a dimer the two compounds may be in
     the other order than in the molprop file; the first line of a compound
     counts. A compound of the molprop file that is not in the selection is
-    not used, and neither is a compound with weight zero.
+    not used, and neither is a compound with weight zero or with a weight
+    that is not a number that is zero or larger.
     @param molecules The compounds of the molprop file as edit_mp describes
     them.
     @param text      The content of the selection file.
@@ -502,11 +503,12 @@ def read_selection(molecules: Any, text: Any) -> Dict[str, Any]:
     number "unknown_count", "invalid", the number of lines that were
     not understood, with the first of them in "first_invalid", "weights",
     the weights of the compounds that are used and do not count once, as
-    selection() takes them, and "zero", the first compounds that are not
-    used because their weight is zero, with their number "zero_count".
-    @throws EvaluationError if the text is too long or is no text, if a
-    weight is not a number that is zero or larger, or if the selection has
-    none of the compounds of the molprop file.
+    selection() takes them, "zero", the first compounds that are not
+    used because their weight is zero, with their number "zero_count", and
+    "wrong", the first compounds that are not used because their weight is
+    not a number that is zero or larger, with their number "wrong_count".
+    @throws EvaluationError if the text is too long or is no text, or if
+    the selection has none of the compounds of the molprop file.
     """
     if not isinstance(text, str):
         raise EvaluationError("The selection file must be text")
@@ -544,7 +546,8 @@ def read_selection(molecules: Any, text: Any) -> Dict[str, Any]:
     first_invalid = ""
     weights: Dict[str, float] = {}
     zero: List[str] = []
-    for number, line in enumerate(text.splitlines(), start=1):
+    wrong: List[str] = []
+    for line in text.splitlines():
         if not line.strip():
             continue
         fields = selection_fields(line)
@@ -552,26 +555,25 @@ def read_selection(molecules: Any, text: Any) -> Dict[str, Any]:
             invalid += 1
             first_invalid = first_invalid or line.strip()[:80]
             continue
-        weight: Optional[float] = 1.0
-        if len(fields) == 3:
-            # alexandria stops at a weight that it cannot read
-            weight = read_weight(fields[2])
-            if weight is None:
-                raise EvaluationError("Line %d of the selection file: the weight %r of %s is "
-                                      "not a number that is zero or larger"
-                                      % (number, fields[2][:40], fields[0][:60]))
+        # alexandria does not use a compound with a weight that it cannot
+        # read, and warns
+        weight = read_weight(fields[2]) if len(fields) == 3 else 1.0
         found = lookup.get(fields[0])
         if found is None:
             if fields[0] not in unknown:
                 unknown.append(fields[0])
         elif found not in status:
             use = SELECTION_STATUS[fields[1]]
-            if weight == 0 and use != "ignore":
+            if weight is None:
+                if use != "ignore":
+                    wrong.append(found)
+                use = "ignore"
+            elif weight == 0 and use != "ignore":
                 # As alexandria: not used, and said so
                 zero.append(found)
                 use = "ignore"
             status[found] = use
-            if weight != 1 and use != "ignore":
+            if weight is not None and weight != 1 and use != "ignore":
                 weights[found] = weight
     if not status:
         raise EvaluationError(
@@ -588,7 +590,8 @@ def read_selection(molecules: Any, text: Any) -> Dict[str, Any]:
             "unknown": [name[:MAX_NAME_LENGTH] for name in unknown[:MAX_UNKNOWN]],
             "unknown_count": len(unknown), "invalid": invalid, "first_invalid": first_invalid,
             "weights": {name: weights[name] for name in names if name in weights},
-            "zero": zero[:MAX_UNKNOWN], "zero_count": len(zero)}
+            "zero": zero[:MAX_UNKNOWN], "zero_count": len(zero),
+            "wrong": wrong[:MAX_UNKNOWN], "wrong_count": len(wrong)}
 
 
 def digest(data: Any) -> Any:
@@ -907,14 +910,15 @@ def user_selection(molecules: Any, text: Any) -> str:
     the name of a compound, a bar and Train, Test or Ignore, and if the
     compound has a weight another bar and that number. Names that the
     molprop file does not have are kept, train_ff leaves them out, as it
-    does with compounds that have weight zero.
+    does with compounds that have weight zero. A compound with a weight
+    that is not a number that is zero or larger is not used, as train_ff
+    does with a warning: its line says Ignore.
     @param molecules The compounds of the molprop file as edit_mp describes them.
     @param text      The content of the file.
     @return The lines, without the empty ones and the spaces around the
     fields.
-    @throws EvaluationError if a line is no such line, if a weight is not
-    a number that is zero or larger, or if no compound of the molprop file
-    is for training.
+    @throws EvaluationError if a line is no such line, or if no compound
+    of the molprop file is for training.
     """
     if not isinstance(text, str):
         raise EvaluationError("The selection file must be text")
@@ -934,11 +938,11 @@ def user_selection(molecules: Any, text: Any) -> str:
                                   % (number, line[:80]))
         weight = read_weight(fields[2]) if len(fields) == 3 else 1.0
         if weight is None:
-            raise EvaluationError("Line %d of the selection file: the weight %r of %s is not "
-                                  "a number that is zero or larger"
-                                  % (number, fields[2][:40], fields[0][:60]))
-        lines.append("%s|%s%s\n" % (fields[0], fields[1],
-                                    "" if weight == 1 else "|" + weight_text(weight)))
+            # Said so in what read_selection tells of the file
+            lines.append("%s|Ignore\n" % fields[0])
+        else:
+            lines.append("%s|%s%s\n" % (fields[0], fields[1],
+                                        "" if weight == 1 else "|" + weight_text(weight)))
     try:
         read = read_selection(molecules, "".join(lines))
     except EvaluationError:
