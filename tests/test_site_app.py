@@ -383,7 +383,8 @@ class NothingElseTest(SiteTestCase):
             if methods is not None:
                 self.assertLessEqual(set(methods), {"GET", "HEAD"}, route.path)
         for address in ("/", "/compounds", "/compound/ethanol-trans", "/api/suggest", "/search",
-                        "/correlation", "/ff/GAFF.zip"):
+                        "/correlation", "/correlation/points", "/correlation/point?i=0",
+                        "/ff/GAFF.zip"):
             for method in ("post", "put", "delete", "patch"):
                 status = getattr(self.client, method)(address).status_code
                 self.assertIn(status, (404, 405), "%s %s" % (method, address))
@@ -403,7 +404,8 @@ class NothingElseTest(SiteTestCase):
         paths = sorted(getattr(route, "path", "") for route in self.app.routes)
         self.assertEqual(["/", "/about", "/about/{name}", "/api/suggest", "/compound/{name}",
                           "/compound/{name}/spectrum", "/compound/{name}/structure", "/compounds",
-                          "/correlation", "/correlation.png", "/ff", "/forcefields", "/images",
+                          "/correlation", "/correlation.png", "/correlation/point",
+                          "/correlation/points", "/ff", "/forcefields", "/images",
                           "/molecule.php", "/properties", "/robots.txt", "/search", "/static",
                           "/{page}.php"], paths)
 
@@ -478,13 +480,25 @@ class NothingElseTest(SiteTestCase):
         addresses += ["/compound/methanol", "/compound/water", "/compound/benzene",
                       "/api/suggest?q=ethanol", "/search?phase=gas&max_12=1000000",
                       "/search?phase=gas&min_12=100000", "/correlation",
-                      "/correlation?px=gas&x=12&sx=7", "/correlation?px=gas&x=12&sx=1&sy=7"]
+                      "/correlation?px=gas&x=12&sx=7", "/correlation?px=gas&x=12&sx=1&sy=7",
+                      "/correlation/points", "/correlation/points?px=gas&x=12&sx=7",
+                      "/correlation/points?px=gas&x=12&sx=1&sy=7",
+                      "/correlation/points?px=gas&x=12&sx=2&sy=7&residual=1"]
+        addresses += ["/correlation/point?px=gas&x=12&sx=%d&sy=7&i=%d" % (source, number_)
+                      for source in (1, 2, 7) for number_ in range(5)]
         hidden = ("%.3f" % HIDDEN_VALUE, "123456", "123,456", "123\u202f456", "Unpublished",
                   "secret_class")
         for address in addresses:
             text = self.client.get(address).text
             for word in hidden:
                 self.assertNotIn(word, text, "%s on %s" % (word, address))
+        # The points of a plot are numbers: none is near the value, in any form
+        for address in addresses:
+            if address.startswith("/correlation/points"):
+                points = self.client.get(address).json()
+                self.assertTrue(points["x"], address)
+                for value in points["x"] + points["y"]:
+                    self.assertLess(abs(value), 1000.0, address)
         # The value is in the database, so the test can fail
         self.assertIn(SQLITE, self.paths["database"].read_bytes()[:16])
         # And the search does not tell that it is there
@@ -511,7 +525,8 @@ class NothingElseTest(SiteTestCase):
 
 class CorrelationPageTest(SiteTestCase):
     """!
-    @brief The correlation tool gives a picture and four numbers.
+    @brief The correlation tool gives four numbers, where the points are
+    and, of one point at a time, the compound.
     """
 
     def setUp(self):
@@ -522,16 +537,21 @@ class CorrelationPageTest(SiteTestCase):
             self.skipTest("matplotlib is not installed")
         super().setUp()
 
-    def test_the_values_stay_on_the_server(self):
+    def test_the_page_and_the_picture_have_no_values(self):
         """!
-        @brief The page has the statistics and the address of a picture,
-        the picture is a PNG file, and no address gives the points.
+        @brief The page has the statistics, the addresses of the points and
+        of a picture, and none of the values or the names. The picture is a
+        PNG file without text.
         """
         address = "/correlation?px=gas&x=12&sx=1&py=gas&y=12&sy=2"
         response = self.client.get(address)
         self.assertEqual(200, response.status_code)
         text = response.text
         self.assertIn("/correlation.png?", text)
+        self.assertIn('data-points="/correlation/points?', text)
+        self.assertIn('data-point="/correlation/point?', text)
+        self.assertNotIn("Save Data", text)
+        self.assertNotIn(".txt", text)
         self.assertIn('<th scope="row">All compounds</th><td class="n">4</td>', text)
         self.assertIn("Correlation coefficient", text)
         # Four pairs; none of their values is on the page
@@ -552,12 +572,78 @@ class CorrelationPageTest(SiteTestCase):
         self.assertTrue(dark.content.startswith(b"\x89PNG"))
         self.assertNotEqual(picture.content, dark.content)
         for other in ("/correlation.json", "/correlation.csv", "/correlation.txt",
-                      "/correlation/data", "/correlation.png/data", "/correlation.svg"):
+                      "/correlation/data", "/correlation.png/data", "/correlation.svg",
+                      "/correlation/points.csv", "/correlation/points.txt",
+                      "/correlation/points/names", "/correlation/names", "/correlation/point/0",
+                      "/correlation/points/0"):
             self.assertEqual(404, self.client.get(other).status_code, other)
         for form in ("format=json", "format=csv", "data=1", "points=1", "download=1", "theme=json"):
             again = self.client.get(address.replace("/correlation?", "/correlation.png?")
                                     + "&" + form)
             self.assertEqual("image/png", again.headers["content-type"], form)
+
+    def test_the_points_have_no_compounds(self):
+        """!
+        @brief The browser gets two numbers for each point, by value, and
+        which points are of the chosen class. No names, no numbers of
+        compounds, whatever is asked for.
+        """
+        query = "px=gas&x=12&sx=1&py=gas&y=12&sy=2"
+        response = self.client.get("/correlation/points?" + query)
+        self.assertEqual(200, response.status_code)
+        self.assertEqual("application/json", response.headers["content-type"])
+        self.assertEqual({"x": [-241.8, -234.8, -201.0, 82.9],
+                          "y": [-241.2, SECRET_VALUE, -200.2, 500.0], "chosen": []},
+                         response.json())
+        for name in ("ethanol", "methanol", "oxidane", "water", "benzene", "molid", "name",
+                     "formula", "C2H6O", "64-17-5"):
+            self.assertNotIn(name, response.text.lower(), name)
+        for more in ("names=1", "name=1", "compounds=1", "molid=1", "full=1", "format=csv",
+                     "i=0", "all=1"):
+            again = self.client.get("/correlation/points?%s&%s" % (query, more))
+            self.assertEqual(response.json(), again.json(), more)
+        chosen = self.client.get("/correlation/points?%s&class=alcohol" % query).json()
+        self.assertEqual([1, 2], chosen["chosen"])
+        difference = self.client.get("/correlation/points?%s&residual=1" % query).json()
+        self.assertEqual([0.6, -3.62, 0.8, 417.1], difference["y"])
+        self.assertEqual({"x": [], "y": [], "chosen": []},
+                         self.client.get("/correlation/points?%s&tmin=1&tmax=2" % query).json())
+
+    def test_one_point_at_a_time(self):
+        """!
+        @brief A click on a point gives the compound of that point and its
+        two values, as on the page of the compound. One point for a request.
+        """
+        query = "px=gas&x=12&sx=1&py=gas&y=12&sy=2"
+        response = self.client.get("/correlation/point?%s&i=1" % query)
+        self.assertEqual(200, response.status_code)
+        self.assertEqual({"name": "ethanol", "formula": "C2H6O", "address": "/compound/ethanol-trans",
+                          "x": "\u2212234.8", "y": "\u2212238.4", "temperature": "298.15"},
+                         response.json())
+        page = self.client.get(response.json()["address"])
+        self.assertEqual(200, page.status_code)
+        self.assertIn("234.8", page.text)
+        # The numbers of the points are those of the plot
+        names = [self.client.get("/correlation/point?%s&i=%d" % (query, number_)).json()["name"]
+                 for number_ in range(4)]
+        self.assertEqual(["oxidane", "ethanol", "methanol", "benzene"], names)
+        positive = self.client.get("/correlation/point?%s&logx=1&i=0" % query).json()
+        self.assertEqual("benzene", positive["name"])
+        # No point, and never more than one
+        for missing in ("", "&i=4", "&i=100000"):
+            none = self.client.get("/correlation/point?%s%s" % (query, missing))
+            self.assertEqual(404, none.status_code, missing)
+            self.assertNotIn("ethanol", none.text)
+        for wrong in ("&i=-1", "&i=abc", "&i=0,1", "&i=0-3", "&i=1.0", "&i=*", "&i=0%201",
+                      "&i=1%20or%201=1", "&i=9999999999"):
+            refused = self.client.get("/correlation/point?%s%s" % (query, wrong))
+            self.assertEqual(400, refused.status_code, wrong)
+            self.assertNotIn("address", refused.text)
+        several = self.client.get("/correlation/point?%s&i=0&i=1&i=2" % query)
+        self.assertIsInstance(several.json(), dict)
+        self.assertEqual(6, len(several.json()))
+        # The name with the markup of the database is text here
+        self.assertNotIn("<", response.text)
 
     def test_choices(self):
         """!
@@ -572,10 +658,12 @@ class CorrelationPageTest(SiteTestCase):
         self.assertEqual(200, replaced.status_code)
         self.assertNotIn("sx=7", replaced.text)
         for wrong in ("class=secret_class", "class=nothing", "tmin=abc", "x=1e5", "sx=-1%20or%201"):
-            for kind in ("/correlation?", "/correlation.png?"):
+            for kind in ("/correlation?", "/correlation.png?", "/correlation/points?",
+                         "/correlation/point?i=0&"):
                 response = self.client.get(kind + wrong)
                 self.assertEqual(400, response.status_code, kind + wrong)
-                self.assertNotEqual("image/png", response.headers["content-type"])
+                self.assertNotIn(response.headers["content-type"],
+                                 ("image/png", "application/json"))
         # No points: the page says so, and the picture has the axes only
         empty = self.client.get("/correlation?px=gas&x=12&sx=1&sy=2&tmin=1&tmax=2")
         self.assertEqual(200, empty.status_code)
@@ -615,13 +703,17 @@ class LimitsTest(SiteTestCase):
     @unittest.skipUnless(HAVE_MATPLOTLIB, "matplotlib is not installed")
     def test_plots_in_a_minute(self):
         """!
-        @brief The plots have a lower limit of their own.
+        @brief The plots have a lower limit of their own: the page, the
+        points and the picture count. The compound of a point counts as a
+        page, not as a plot.
         """
         self.assertEqual(200, self.client.get("/correlation").status_code)
-        self.assertEqual(200, self.client.get("/correlation.png").status_code)
+        self.assertEqual(200, self.client.get("/correlation/points").status_code)
         self.assertEqual(429, self.client.get("/correlation.png").status_code)
-        self.assertEqual(429, self.client.get("/correlation").status_code)
+        self.assertEqual(200, self.client.get("/correlation/point?i=0").status_code)
         self.assertEqual(200, self.client.get("/compounds").status_code)
+        # That were five requests: the next one of any kind is refused
+        self.assertEqual(429, self.client.get("/correlation/point?i=0").status_code)
 
     def test_behind_a_proxy(self):
         """!

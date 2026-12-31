@@ -88,7 +88,7 @@ function showPart(target, cfg, view) {
  * size of the page changes. A new plot is shown whole.
  * @param {string} target The id of the element to draw in.
  * @param {object} cfg    label, xlim, ylim, xlabel, ylabel, series and
- *                        optionally height, aspect, yfmt, onPick, zoom,
+ *                        optionally height, aspect, xfmt, yfmt, onPick, zoom,
  *                        onPoint and marked. With xlim from a large to a
  *                        small value the x-axis runs from right to left.
  *                        A series with a name is in the legend. With zoom
@@ -100,7 +100,10 @@ function showPart(target, cfg, view) {
  *                        clicked, of series of points that are pickable:
  *                        the id of the point where the series has ids,
  *                        its place otherwise. marked { series, id } puts a
- *                        ring around a point.
+ *                        ring around a point. A series of points with
+ *                        ring, the name of a colour of the style sheet,
+ *                        has dots of the full colour with a ring in that
+ *                        colour around each.
  */
 export function plot(target, cfg) { plots.set(target, cfg); views.delete(target); drawPlot(target, cfg); }
 
@@ -200,7 +203,7 @@ function drawPlot(target, cfg) {
   const xlo = Math.min(x0, x1), xhi = Math.max(x0, x1);
   for (const v of ticks(xlo, xhi, W < 420 ? 4 : 6)) {
     s += `<line x1="${X(v)}" x2="${X(v)}" y1="${H - m.b}" y2="${H - m.b + 5}" stroke="${muted}"/>`;
-    s += `<text x="${X(v)}" y="${H - m.b + 18}" text-anchor="middle" fill="${muted}">${minus(v)}</text>`;
+    s += `<text x="${X(v)}" y="${H - m.b + 18}" text-anchor="middle" fill="${muted}">${minus(cfg.xfmt ? cfg.xfmt(v) : v)}</text>`;
   }
   s += `<line x1="${m.l}" x2="${W - m.r}" y1="${H - m.b}" y2="${H - m.b}" stroke="${muted}"/>`;
   s += `<text x="${(m.l + W - m.r) / 2}" y="${H - 6}" text-anchor="middle" fill="${ink}" font-family="IBM Plex Sans, Helvetica Neue, Arial, sans-serif" font-size="12">${esc(cfg.xlabel)}</text>`;
@@ -215,6 +218,18 @@ function drawPlot(target, cfg) {
       if (p.fill) s += `<path d="${d}L${X(p.x[p.x.length - 1]).toFixed(1)} ${Y(y0)}L${X(p.x[0]).toFixed(1)} ${Y(y0)}Z" fill="${col}" fill-opacity="0.12" stroke="none"/>`;
       s += `<path d="${d}" fill="none" stroke="${col}" stroke-width="${p.width || 1.6}" stroke-linejoin="round"${p.dash ? ' stroke-dasharray="5 4"' : ""}/>`;
       if (p.endpoint) { const i = p.x.length - 1; s += `<circle cx="${X(p.x[i])}" cy="${Y(p.y[i])}" r="3.5" fill="${col}"/>`; }
+    } else if (p.type === "points" && p.ring) {
+      // Dots of the full colour, each with a ring in the colour of the ground
+      // that keeps dots that overlap apart; only the dots that are in sight.
+      // The ring lies half over the dot: what is seen has the size that was asked for
+      const r = (p.size || 5) / 2 + 0.75, ground = css(p.ring);
+      let dots = "";
+      for (let i = 0; i < p.x.length; i++) {
+        const px = X(p.x[i]), py = Y(p.y[i]);
+        if (px < m.l - r || px > W - m.r + r || py < m.t - r || py > H - m.b + r) continue;
+        dots += `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${r}"/>`;
+      }
+      s += `<g fill="${col}" stroke="${ground}" stroke-width="1.5">${dots}</g>`;
     } else if (p.type === "points") {
       // Many points in one path: a short line with round ends is a dot
       const d = p.x.map((v, i) => `M${X(v).toFixed(1)} ${Y(p.y[i]).toFixed(1)}h0`).join("");

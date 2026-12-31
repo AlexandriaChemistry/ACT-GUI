@@ -11,14 +11,16 @@
 @brief The server of the website.
 
 Only what the website needs is here: the pages of the database, the text
-pages, the picture of the correlation tool, the structure of a compound and
-the completion of the search box. The calculations, the uploads, the
+pages, the points and the picture of the correlation tool, the structure of
+a compound and the completion of the search box. The calculations, the uploads, the
 clusters and the settings of the desktop program are another application
 (act_gui.app) and cannot be reached through this one.
 
 Every answer gets the security headers, and every address a limit on its
 number of requests in a minute. The database is read through the module
-database only, a few rows at a time.
+database only, a few rows at a time. The correlation tool is the one place
+where more leaves the server at once: the positions of the points of a
+plot, without their compounds (see the module correlation).
 """
 from __future__ import annotations
 
@@ -39,7 +41,7 @@ from .content import Content, menu
 from .correlation import Choice, Correlations
 from .database import PHASES, Database, DatabaseError, NAME_PATTERN
 from .limits import RateLimiter
-from .markup import plain
+from .markup import number, plain
 from .settings import SiteSettings
 
 ## The directory of the package act_gui, with the style sheet and the scripts
@@ -153,7 +155,9 @@ def create_site_app(settings: SiteSettings) -> FastAPI:
             response: Response = PlainTextResponse(
                 "Too many requests. Wait a minute.", status_code=429,
                 headers={"Retry-After": "60"})
-        elif path.startswith("/correlation") and not plots.allow(address(request)):
+        elif (path.startswith("/correlation") and path != "/correlation/point"
+              and not plots.allow(address(request))):
+            # The compound of one point is a small request, like a page
             response = PlainTextResponse("Too many plots. Wait a minute.", status_code=429,
                                          headers={"Retry-After": "60"})
         else:
@@ -400,11 +404,12 @@ def create_site_app(settings: SiteSettings) -> FastAPI:
         listed["types"] = by_phase  # type: ignore[assignment]
         return choice, listed
 
-    def choice_address(choice: Choice) -> str:
+    def choice_query(choice: Choice) -> str:
         """!
-        @brief The address of the picture of a plot.
+        @brief A plot in an address.
         @param choice What is plotted.
-        @return The address, without the screen mode.
+        @return The part of an address after the question mark, with which
+        the points, one point and the picture of the plot are asked for.
         """
         parameters: Dict[str, Any] = {
             "px": choice.phase_x, "x": choice.prop_x, "sx": choice.source_x,
@@ -416,14 +421,15 @@ def create_site_app(settings: SiteSettings) -> FastAPI:
                 parameters[key] = "1"
         if choice.chosen_class:
             parameters["class"] = choice.chosen_class
-        return "/correlation.png?" + urlencode(parameters)
+        return urlencode(parameters)
 
     @app.api_route("/correlation", **get)
     def correlation(request: Request) -> Response:
         """!
         @brief The correlation tool.
         @param request The request, with what to plot.
-        @return The page, with the statistics and the address of the picture.
+        @return The page, with the statistics and the addresses of the points
+        and of the picture.
         """
         try:
             choice, listed = correlation_choice(request.query_params)
@@ -431,17 +437,51 @@ def create_site_app(settings: SiteSettings) -> FastAPI:
             return html(pages.correlation(site, None, {}, ([], []), [], None, "", str(exc)), 400)
         result, error, status = None, "", 200
         try:
-            result, _ = correlations.make(choice)
+            result, _ = correlations.values(choice)
         except DatabaseError as exc:
             error, status = str(exc), 400
         return html(pages.correlation(site, choice, listed["types"],  # type: ignore[arg-type]
                                       (listed["x"], listed["y"]), database.classes(), result,
-                                      choice_address(choice), error), status)
+                                      choice_query(choice), error), status)
+
+    @app.api_route("/correlation/points", **get)
+    def correlation_points(request: Request) -> Response:
+        """!
+        @brief Where the points of a correlation are, for the plot in the
+        browser. Two numbers for each point: no compounds.
+        @param request The request, with what to plot.
+        @return The positions.
+        """
+        choice, _ = correlation_choice(request.query_params)
+        return JSONResponse(correlations.points(choice),
+                            headers={"Cache-Control": "private, max-age=600"})
+
+    @app.api_route("/correlation/point", **get)
+    def correlation_point(request: Request) -> Response:
+        """!
+        @brief The compound of one point of a correlation, which was clicked.
+        @param request The request, with what is plotted and the number of the point.
+        @return The name and the address of the compound and its two values.
+        """
+        choice, _ = correlation_choice(request.query_params)
+        result, _ = correlations.values(choice)
+        point = correlations.point(choice, _whole(request.query_params.get("i"), -1))
+        if point is None:
+            return JSONResponse({"detail": "There is no such point."}, status_code=404)
+        compound = point.compound
+        return JSONResponse(
+            {"name": plain(compound.html) or compound.name, "formula": compound.formula,
+             "address": "/compound/" + quote(compound.name),
+             "x": number(point.x, result.digits[0]),
+             "y": number(point.y, result.digits[1]),
+             "temperature": "%g" % point.temperature},
+            headers={"Cache-Control": "private, max-age=600"})
 
     @app.api_route("/correlation.png", **get)
     def correlation_picture(request: Request) -> Response:
         """!
-        @brief The picture of a correlation. The values stay on the server.
+        @brief The picture of a correlation, for a browser without
+        JavaScript and to save.
         @param request The request, with what to plot and the screen mode.
         @return The PNG file.
         """

@@ -13,7 +13,8 @@
 Each page has an address of its own and is complete without JavaScript, so
 that it can be linked to from a paper, read by a search engine and printed.
 The script of the site adds the completion of the search box, the tabs of
-a compound, the viewer of its structure and the screen mode.
+a compound, the viewer of its structure, the plot of the correlation tool
+that can be zoomed and clicked, and the screen mode.
 
 The style sheet of ACT-GUI gives the look. The pages have no styles and no
 scripts of their own in them: the content security policy forbids both.
@@ -527,16 +528,20 @@ def _summary_rows(name: str, summary: Summary, unit: str) -> str:
 
 def correlation(site: str, choice: Optional[Choice], types: Mapping[str, Sequence[PropertyType]],
                 sources: Tuple[Sequence[Source], Sequence[Source]], classes: Sequence[str],
-                result: Optional[Result], image: str, error: str = "") -> str:
+                result: Optional[Result], query: str, error: str = "") -> str:
     """!
-    @brief The correlation tool: what to plot, the picture and the statistics.
+    @brief The correlation tool: what to plot, the plot and the statistics.
+
+    The plot is drawn by the script, from the positions of the points, and
+    can be zoomed and clicked. Without the script the page has the picture
+    that the server draws.
     @param site    The name of the website.
     @param choice  What is plotted, None if nothing can be.
     @param types   The properties by phase.
     @param sources The sources for the horizontal and for the vertical axis.
     @param classes The classes to choose from.
     @param result  The statistics, None if there is no plot.
-    @param image   The address of the picture.
+    @param query   The plot as the part of an address after the question mark.
     @param error   Why there is no plot.
     @return The page.
     """
@@ -589,20 +594,38 @@ def correlation(site: str, choice: Optional[Choice], types: Mapping[str, Sequenc
         rows = _summary_rows("All compounds", result.everything, result.unit)
         if result.chosen is not None:
             rows += _summary_rows(choice.chosen_class.replace("_", " "), result.chosen, result.unit)
+        label_x, label_y = (label.replace("\n", ", ") for label in (result.label_x, result.label_y))
+        about = "%s against %s for %d compounds" % (label_y, label_x, result.everything.points)
+        # On the vertical axis of the plot, and the line that the points are compared with
+        plotted_y, line = label_y, "equal" if result.same and choice.log_x == choice.log_y else ""
+        if choice.residual:
+            plotted_y, line = "Difference with the horizontal axis%s, %s" % (
+                " (%s)" % result.unit if result.unit else "", result.label_y.split("\n")[-1]), "zero"
+        picture = "/correlation.png?" + query
         shown = (
-            '<figure class="plotfig"><img id="corr" src="%s" data-dark="%s" width="720" height="540" '
-            'alt="%s against %s for %d compounds"></figure>'
+            '<figure class="plotfig">'
+            '<div class="plot" id="corrplot" data-points="%s" data-point="%s" data-label="%s" '
+            'data-xlabel="%s" data-ylabel="%s" data-xname="%s" data-yname="%s" data-logx="%d" '
+            'data-logy="%d" data-line="%s" data-all="%s" data-class="%s"></div>'
+            '<noscript><img src="%s" width="720" height="540" alt="%s"></noscript></figure>'
+            '<p class="muted fine" id="corr-hint" hidden>Zoom with the wheel, drag to move the plot, '
+            "double-click to see all of it. Click a point to see which compound it is.</p>"
+            '<div class="corr-point" id="corr-point" aria-live="polite" hidden></div>'
             '<div class="xscroll"><table class="data stats"><thead><tr><th>Compounds</th>'
             '<th class="n">Number</th><th class="n">Correlation coefficient</th>'
             '<th class="n">RMSD</th><th class="n">Mean deviation</th><th>Unit</th></tr></thead>'
             "<tbody>%s</tbody></table></div>"
             '<p class="muted fine">Each point is a compound that has both values at the same '
             "temperature. The deviations are those of the vertical from the horizontal axis and "
-            "are given when both axes have the same property. The plot is drawn on the server: "
-            "the values themselves are on the pages of the compounds.</p>"
-            % (esc(image), esc(image + "&theme=dark"),
-               esc(result.label_y.replace("\n", ", ")), esc(result.label_x.replace("\n", ", ")),
-               result.everything.points, rows))
+            "are given when both axes have the same property.</p>"
+            '<div class="row"><a class="btn small" href="%s" download="correlation.png">'
+            "Save the plot as a picture</a></div>"
+            % (esc("/correlation/points?" + query), esc("/correlation/point?" + query), esc(about),
+               esc(label_x), esc(plotted_y), esc(label_x), esc(label_y),
+               choice.log_x, choice.log_y and not choice.residual, line,
+               esc("Other compounds" if choice.chosen_class else ""),
+               esc(choice.chosen_class.replace("_", " ")),
+               esc(picture), esc(about), rows, esc(picture)))
     body = card("<h2>Correlation</h2>", '<div class="corr">%s<div class="corr-out">%s</div></div>'
                 % (form, shown))
     return shell(site, "Correlation", body, active="/correlation",

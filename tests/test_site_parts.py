@@ -22,7 +22,7 @@ from pathlib import Path
 
 from act_gui.site import __main__ as site_main
 from act_gui.site.content import Content, fill_references, menu
-from act_gui.site.correlation import CACHE_SIZE, Choice, Correlations, summarize
+from act_gui.site.correlation import CACHE_SIZE, PLOT_DIGITS, Choice, Correlations, summarize
 from act_gui.site.database import Database, DatabaseError
 from act_gui.site.limits import RateLimiter
 from act_gui.site.markup import esc, formula, number, plain, safe_html
@@ -162,13 +162,82 @@ class PictureTest(unittest.TestCase):
         @brief The same plot is drawn once, and only so many are kept.
         """
         correlations = Correlations(self.database)
-        first = correlations.make(Choice("gas", 12, 1, "gas", 12, 2))
-        self.assertIs(first, correlations.make(Choice("gas", 12, 1, "gas", 12, 2)))
+        first = correlations.make(Choice("gas", 12, 1, "gas", 12, 2))[1]
+        self.assertIs(first, correlations.make(Choice("gas", 12, 1, "gas", 12, 2))[1])
         for number_ in range(CACHE_SIZE + 5):
             correlations.make(Choice("gas", 12, 1, "gas", 12, 2, tmin=float(number_ + 1),
                                      tmax=float(number_ + 2)))
-        self.assertLessEqual(len(correlations._kept), CACHE_SIZE)  # pylint: disable=protected-access
-        self.assertIsNot(first, correlations.make(Choice("gas", 12, 1, "gas", 12, 2)))
+        # pylint: disable=protected-access
+        self.assertLessEqual(len(correlations._pictures), CACHE_SIZE)
+        self.assertLessEqual(len(correlations._values), CACHE_SIZE)
+        self.assertIsNot(first, correlations.make(Choice("gas", 12, 1, "gas", 12, 2))[1])
+
+
+class PointsTest(unittest.TestCase):
+    """!
+    @brief What the browser gets of a correlation: where the points are,
+    and the compound of one point at a time.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        """!
+        @brief Write the small database.
+        """
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.database = Database(build_database(Path(cls._tmp.name) / "test.dat"))
+
+    @classmethod
+    def tearDownClass(cls):
+        """!
+        @brief Remove the database.
+        """
+        cls._tmp.cleanup()
+
+    def test_points_have_positions_only(self):
+        """!
+        @brief Two numbers for each point, by value, and the points of the
+        chosen class. Nothing that tells the compound.
+        """
+        correlations = Correlations(self.database)
+        points = correlations.points(Choice("gas", 12, 1, "gas", 12, 2))
+        self.assertEqual({"x": [-241.8, -234.8, -201.0, 82.9],
+                          "y": [-241.2, -238.42, -200.2, 500.0], "chosen": []}, points)
+        alcohols = correlations.points(Choice("gas", 12, 1, "gas", 12, 2, chosen_class="alcohol"))
+        self.assertEqual([1, 2], alcohols["chosen"])
+        # The difference with the horizontal axis, if that is plotted
+        difference = correlations.points(Choice("gas", 12, 1, "gas", 12, 2, residual=True))
+        self.assertEqual([0.6, -3.62, 0.8, 417.1], difference["y"])
+        self.assertEqual(points["x"], difference["x"])
+        # A logarithmic axis has positive values only
+        positive = correlations.points(Choice("gas", 12, 1, "gas", 12, 2, log_x=True))
+        self.assertEqual({"x": [82.9], "y": [500.0], "chosen": []}, positive)
+        self.assertEqual(PLOT_DIGITS, 6)
+        for wrong in (Choice("gas", 12, 7, "gas", 12, 2),
+                      Choice("gas", 12, 1, "gas", 12, 2, chosen_class="secret_class")):
+            with self.assertRaises(DatabaseError):
+                correlations.points(wrong)
+            with self.assertRaises(DatabaseError):
+                correlations.point(wrong, 0)
+
+    def test_one_point(self):
+        """!
+        @brief The compound and the two values of a point, by its number.
+        """
+        correlations = Correlations(self.database)
+        choice = Choice("gas", 12, 1, "gas", 12, 2)
+        point = correlations.point(choice, 1)
+        self.assertEqual(("ethanol-trans", -234.8, -238.42, 298.15),
+                         (point.compound.name, point.x, point.y, point.temperature))
+        # The values themselves, also where the difference is plotted
+        difference = correlations.point(Choice("gas", 12, 1, "gas", 12, 2, residual=True), 1)
+        self.assertEqual(-238.42, difference.y)
+        # The numbers are those of the points that are plotted
+        positive = Choice("gas", 12, 1, "gas", 12, 2, log_x=True)
+        self.assertEqual("benzene", correlations.point(positive, 0).compound.name)
+        self.assertIsNone(correlations.point(positive, 1))
+        for wrong in (-1, 4, 1000000, True, 1.0, "1", None):
+            self.assertIsNone(correlations.point(choice, wrong), repr(wrong))
 
 
 class MarkupTest(unittest.TestCase):

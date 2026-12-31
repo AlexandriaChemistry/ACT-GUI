@@ -186,6 +186,8 @@ class PropertyType:
     wikipedia: str
     ## The number of values by phase
     counts: Dict[str, int]
+    ## The number of decimals with which a value is written
+    digits: int = 2
 
 
 @dataclass
@@ -200,13 +202,19 @@ class Source:
 @dataclass
 class Pairs:
     """!
-    @brief The values of two properties of the same compounds. For the
-    module correlation only: these are many rows, and they stay on the server.
+    @brief The values of two properties of the same compounds, by
+    increasing value. For the module correlation only: these are many rows.
+    Which compound a point is stays on the server, and so does the order
+    of the database: the place of a point in these lists says nothing
+    about its compound.
     """
     x: List[float]
     y: List[float]
     ## Whether the compound is of the class that was asked for
     chosen: List[bool]
+    ## The compound of each point and the temperature of its two values (K)
+    molid: List[int] = field(default_factory=list)
+    temperature: List[float] = field(default_factory=list)
 
 
 def compound_name(filename: Optional[str]) -> str:
@@ -648,7 +656,8 @@ class Database:
                 PropertyType(propid=row["propid"], name=row["longprop"] or row["prop"] or "",
                              abbreviation=row["abbrv_html"] or "", unit=row["unit_html"] or "",
                              unit_text=row["unit_text"] or "", wikipedia=row["wikipedia"] or "",
-                             counts=counts[row["propid"]])
+                             counts=counts[row["propid"]],
+                             digits=row["ndigits"] if isinstance(row["ndigits"], int) else 2)
                 for row in self._rows("select * from proptypes order by propid")
                 if row["propid"] in counts]
         return self._cache["types"]
@@ -724,8 +733,9 @@ class Database:
         @brief The values of two properties, or of one property from two
         sources, of the compounds that have both at the same temperature.
 
-        For the picture and the statistics of the correlation tool. These
-        are many rows of the database: they must not be sent to a visitor.
+        For the plot and the statistics of the correlation tool. These are
+        many rows of the database: the compounds they belong to must not be
+        sent to a visitor, except that of one point at a time.
         @param phase_x      The phase of the values on the horizontal axis.
         @param prop_x       Their property.
         @param source_x     Their source.
@@ -735,7 +745,7 @@ class Database:
         @param temperatures The lowest and the highest temperature.
         @param hide_noted   Whether to leave out values with a note that they are wrong.
         @param chosen_class A class of compounds to tell apart, empty for none.
-        @return The pairs.
+        @return The pairs, ordered by their values and not by compound.
         @throws DatabaseError for a property or a source that the website does not show.
         """
         for phase, propid, srcid in ((phase_x, prop_x, source_x), (phase_y, prop_y, source_y)):
@@ -765,11 +775,23 @@ class Database:
             classid = self._class_ids([chosen_class])[0]
             members = {row["molid"] for row in self._rows(
                 "select molid from link_mol_class where classid = ?", [classid])}
-        pairs = Pairs(x=[], y=[], chosen=[])
+        found = []
         for row in self._rows(statement, parameters):
             x, y = _number(row["x"]), _number(row["y"])
             if x is not None and y is not None:
-                pairs.x.append(x)
-                pairs.y.append(y)
-                pairs.chosen.append(row["molid"] in members)
-        return pairs
+                found.append((x, y, row["molid"], _number(row["temperature"]) or 0.0))
+        found.sort()
+        return Pairs(x=[f[0] for f in found], y=[f[1] for f in found],
+                     chosen=[f[2] in members for f in found],
+                     molid=[f[2] for f in found], temperature=[f[3] for f in found])
+
+    def compound_of(self, molid: int) -> Optional[Compound]:
+        """!
+        @brief The compound of one point of a correlation.
+        @param molid The number of the compound in the database.
+        @return The compound, None if it has no page.
+        """
+        rows = self._rows(
+            "select filename, html, iupac, formula, charge, weight, cas from molecules "
+            "where molid = ? and filename is not null and filename <> ''", [molid])
+        return self._compound(rows[0]) if rows else None
