@@ -10,15 +10,18 @@
 @file
 @brief Tests of the web interface, with a function in the place of act.run().
 """
+import asyncio
 import json
 import tempfile
 import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from fastapi.testclient import TestClient
 
+from act_gui import evaluation
 from act_gui.app import TOKEN_COOKIE, TOKEN_HEADER, create_app
 from act_gui.plots import PlotError
 from act_gui.settings import Settings
@@ -961,6 +964,33 @@ class ApiTest(unittest.TestCase):
             answer = self.client.post("/api/jobs", headers=self.headers, json=body)
             self.assertEqual(400, answer.status_code, body)
         self.assertEqual(ncalls, len(self.run.calls))
+
+    def test_request_is_checked_outside_the_loop(self):
+        """!
+        @brief The structure of a calculation is read from the molprop
+        file, which can be large, where it does not keep the server from
+        answering other requests: not in the loop that answers them.
+        """
+        molprop = self.upload("mols.xml", "molprop", ION_WATER.encode()).json()["id"]
+        forcefield = self.upload("my.xml", "forcefield", FF).json()["id"]
+        loops = []
+        written = evaluation.structure_file
+
+        def structure_file(*args):
+            try:
+                loops.append(asyncio.get_running_loop())
+            except RuntimeError:
+                loops.append(None)
+            return written(*args)
+
+        with mock.patch.object(evaluation, "structure_file", structure_file):
+            answer = self.client.post("/api/jobs", headers=self.headers, json={
+                "task": "mp_particles", "forcefield": {"file": forcefield},
+                "calculation": {"molprop": molprop, "compound": "water#sodium",
+                                "datafile": "0719"}})
+        self.assertEqual(200, answer.status_code, answer.text)
+        self.wait(answer.json()["id"])
+        self.assertEqual([None], loops)
 
     def test_potential_of_a_compound(self):
         """!

@@ -2276,6 +2276,59 @@ class PageTest(unittest.TestCase):
         script("document.getElementById('ev-calc').scrollIntoView({ block: 'center' })")
         self.shot("24-structure-of-an-energy")
 
+    @unittest.skipUnless(os.path.isdir(TESTDATA), "ACT_TESTDATA is not set")
+    def test_8e_one_structure_after_another(self):
+        """!
+        @brief In the comparison of the potential energy the points are
+        clicked one after another, and each shows its own structure.
+        """
+        script = self.browser.execute_script
+        self.open_page()
+        self.click('#nav button[data-view="molprop"]')
+        self.browser.find_element(By.ID, "mpw-file").send_keys(
+            str(Path(TESTDATA) / "molprop" / "booze-mono.xml"))
+        self.wait(lambda b: b.find_element(By.ID, "ev-card").is_displayed())
+        self.browser.find_element(By.ID, "ev-fffile").send_keys(
+            str(Path(TESTDATA) / "forcefields" / "halgren-PG.xml"))
+        for box in self.browser.find_elements(By.CSS_SELECTOR, "#ev-observables input[type=checkbox]"):
+            if box.is_selected():
+                box.click()
+        self.click('#ev-observables input[data-name="epot"]')
+        self.click("#run-ev")
+        self.wait(lambda b: b.find_element(By.ID, "ev-pill").text in ("Done", "Failed"), 120)
+        self.assertEqual("", self.errors())
+        self.wait(lambda b: len(b.find_elements(By.CSS_SELECTOR, "#evplot svg path")) >= 2)
+        if "Click a point" not in self.text("#ev-plotnote"):
+            self.skipTest("The program does not tell which calculation a point is of")
+        self.assertIn("16 Train", self.text("#ev-plotnote"))
+
+        def click_point(number):
+            """Click the point that is drawn as the so-maniest"""
+            script("document.getElementById('evplot').scrollIntoView({ block: 'center' })")
+            place = script("""
+                const svg = document.querySelector('#evplot svg'), box = svg.getBoundingClientRect();
+                const scale = box.width / svg.viewBox.baseVal.width;
+                const path = [...svg.querySelectorAll('g path')].filter(p => p.getAttribute('stroke-linecap') === 'round')[0];
+                const points = path.getAttribute('d').slice(1).split('M').map(d => d.split('h')[0].trim().split(' ').map(Number));
+                const [x, y] = points[arguments[0]];
+                return [x * scale - box.width / 2, y * scale - box.height / 2, points.length];""", number)
+            svg = self.browser.find_element(By.CSS_SELECTOR, "#evplot svg")
+            ActionChains(self.browser).move_to_element_with_offset(
+                svg, int(round(place[0])), int(round(place[1]))).click().perform()
+            return place[2]
+
+        seen = []
+        for number in (0, 15, 7, 3):
+            self.assertEqual(16, click_point(number))
+            self.wait(lambda b: (b.find_element(By.ID, "ev-calc").is_displayed()
+                                 and b.find_element(By.ID, "ev-calcwhat").text not in seen[-1:])
+                      or self.errors())
+            self.assertEqual("", self.errors(), number)
+            self.assertIn(self.text("#ev-calcname"), ("methanol", "ethanol"))
+            self.assertRegex(self.text("#ev-calcnote"), r"^\d+ atoms\.$")
+            seen.append(self.text("#ev-calcwhat"))
+        self.assertEqual(4, len(set(seen)), seen)
+
     def test_9_compare_a_force_field_with_a_molprop_file(self):
         """!
         @brief A force field is compared with the interaction energies in
