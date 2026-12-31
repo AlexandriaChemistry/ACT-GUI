@@ -25,7 +25,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from . import dimerscan, esp, evaluation, ffgen, geometry, library, particles, training, virial
+from . import dimerscan, esp, evaluation, ffgen, geometry, library, molindex, particles, training
+from . import virial
 from .jobs import InputFile
 from .settings import Settings
 from .uploads import UploadStore
@@ -382,6 +383,10 @@ def _bead_options(given: Dict[str, Any]) -> Dict[str, Any]:
 _MUTABILITIES = ("Fixed", "Bounded")
 
 
+## The name of the molprop file with one compound that is made for a job
+COMPOUND_FILE = "compound.xml"
+
+
 def _calculation(value: Any, uploads: UploadStore) -> str:
     """!
     @brief The structure of a calculation in a molprop file that a request
@@ -418,8 +423,8 @@ def _potential(value: Any, uploads: UploadStore) -> Tuple[Path, str, Optional[Di
     points of the quantum chemistry, that point is told about, of the
     calculation with the data file "datafile" or else of the first one.
     @param uploads The uploaded files.
-    @return The molprop file, a selection file with the compound only and
-    the point to tell about, see esp.digest(), None for none.
+    @return The molprop file, the name of the compound and the point to
+    tell about, see esp.digest(), None for none.
     @throws RequestError if the molprop file is not known, the name
     cannot be that of one compound, or the point is no place.
     """
@@ -446,7 +451,7 @@ def _potential(value: Any, uploads: UploadStore) -> Tuple[Path, str, Optional[Di
         mark = {"point": point, "datafile": datafile}
     elif datafile is not None:
         raise RequestError("A calculation is only told for a point of the potential")
-    return uploads.path(upload), "%s|Train\n" % name.strip(), mark
+    return uploads.path(upload), name.strip(), mark
 
 
 def _identifiers(value: Any) -> str:
@@ -695,9 +700,21 @@ def build_request(task: Task, request: Mapping[str, Any], settings: Settings,
         inputs["f"] = [InputFile("calculation.sdf", _calculation(request.get(CALCULATION), uploads))]
 
     if POTENTIAL in task.needs:
-        # gentop reads the compound from the molprop file, with its potential
-        options["charges"], selected, mark = _potential(request.get(POTENTIAL), uploads)
-        inputs["sel"] = [InputFile("selection.dat", selected)]
+        # gentop reads the compound from a molprop file, with its potential,
+        # and a selection file tells which compound
+        molprop, compound, mark = _potential(request.get(POTENTIAL), uploads)
+        inputs["sel"] = [InputFile("selection.dat", "%s|Train\n" % compound)]
+        # It reads the whole file to find the compound, which takes half a
+        # minute for a gigabyte: it gets a file with the compound only, if
+        # that can be made
+        try:
+            only = molindex.extract(molprop, compound)
+        except OSError as exc:
+            raise RequestError("The molprop file cannot be read") from exc
+        if only is None:
+            options["charges"] = molprop
+        else:
+            inputs["charges"] = [InputFile(COMPOUND_FILE, only)]
         if mark is not None:
             # For the runner, not for gentop
             options["mark"] = mark

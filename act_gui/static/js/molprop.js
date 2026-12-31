@@ -446,6 +446,44 @@ const hasPotential = molecule => (molecule.properties || {}).potential > 0 && (m
 let potentialBusy = false;
 
 /**
+ * The potentials that were computed, by the molprop file, the force field
+ * and the compound, the one that was used last at the end. The potential of
+ * a compound has all its points, so it is computed once, whatever the
+ * number of points of the compound that are clicked.
+ */
+const potentials = new Map();
+
+/** The most compounds of which the potential is kept: one takes a megabyte or so. */
+const MAX_POTENTIALS = 16;
+
+/** The number of potentials that were computed, for whoever looks at the page from outside. */
+let potentialsComputed = 0;
+
+/**
+ * The electrostatic potential of a compound of the molprop file that is
+ * open: the one that was computed before, or else it is computed now.
+ * @param {object} forcefield The force field, as a task takes it.
+ * @param {string} compound   The name of the compound, as in a selection file.
+ * @param {function} [busy]   Called if the potential has to be computed, before it is.
+ * @returns {Promise<object>} What the task mp_esp gives.
+ */
+async function potentialOf(forcefield, compound, busy) {
+  const key = JSON.stringify([state.file.file, forcefield, compound]);
+  let made = potentials.get(key);
+  if (!made) {
+    if (busy) busy();
+    made = (await runTask({ task: "mp_esp", forcefield, potential: { molprop: state.file.file, compound } })).result;
+    potentialsComputed += 1;
+    $("#esp-card").dataset.computed = String(potentialsComputed);
+  }
+  // The last one that was used is kept the longest
+  potentials.delete(key);
+  potentials.set(key, made);
+  while (potentials.size > MAX_POTENTIALS) potentials.delete(potentials.keys().next().value);
+  return made;
+}
+
+/**
  * Compute the electrostatic potential of the force field that is chosen
  * for the compound of which the details are shown, and show it with that
  * of the quantum chemistry on a surface around the compound.
@@ -460,11 +498,10 @@ async function potential() {
     const forcefield = await chosenForcefield();
     if (!forcefield) { alertBox("Choose the force field file first, under Compare or train a force field."); return; }
     const label = $("#ev-ff").selectedOptions[0] ? $("#ev-ff").selectedOptions[0].textContent : "";
-    pill("mpw-esppill", "Computing the potential…");
-    const job = await runTask({ task: "mp_esp", forcefield, potential: { molprop: state.file.file, compound: selectionName(m) } });
+    const made = await potentialOf(forcefield, selectionName(m), () => pill("mpw-esppill", "Computing the potential…"));
     pill("mpw-esppill", "");
     // Another file may be open by now
-    if (state.data && state.data.molecules.includes(m)) showPotential(job.result, m.name || m.iupac, label);
+    if (state.data && state.data.molecules.includes(m)) showPotential(made, m.name || m.iupac, label);
   } catch (e) {
     pill("mpw-esppill", e.message === "The calculation was stopped" ? "" : "Failed", "bad");
     if (e.message !== "The calculation was stopped") alertBox("The electrostatic potential could not be made. " + e.message);
@@ -504,16 +541,15 @@ async function potentialOfPoint(option, series, id) {
     return;
   }
   potentialBusy = true;
-  pill("ev-plotpill", `Computing the potential of ${name}…`);
   try {
-    const job = await runTask({ task: "mp_esp", forcefield: ev.forcefield,
-                                potential: { molprop: state.file.file, compound: name, datafile: set.datafile[at], point: id - set.first[at] } });
+    // The potential of the compound has all its points: it is computed for the first of them that is clicked
+    const made = await potentialOf(ev.forcefield, name, () => pill("ev-plotpill", `Computing the potential of ${name}…`));
     pill("ev-plotpill", "");
     if (state.ev !== ev) return;
-    showPotential(job.result, name, ev.task === "train" ? "that was trained" : "of the comparison");
+    const marked = showPotential(made, name, ev.task === "train" ? "that was trained" : "of the comparison",
+                                 { datafile: set.datafile[at], point: id - set.first[at] });
     // The point of the file that is open should be the one of the plot
     const drawn = data.sets[series - 1], k = drawn && drawn.ids ? drawn.ids.indexOf(id) : -1;
-    const marked = (job.result.calculations.find(c => c.marked) || {}).marked;
     if (marked && k >= 0 && Math.abs(marked.qm - drawn.x[k]) > 1e-3 * Math.abs(drawn.x[k]) + 1e-2) {
       toast("The point of the molprop file that is open has another potential than the point of the plot: is it the file of this comparison?");
     }
@@ -1691,6 +1727,8 @@ function show(label, data) {
   for (const name of Object.keys(data.summary.properties || {})) properties.append(el("option", { value: name }, "With " + name));
   state.ev = null;
   closePotential();
+  // Those of the file that was open
+  potentials.clear();
   pill("mpw-esppill", "");
   $("#ev-result").hidden = true;
   $("#ev-calc").hidden = true;

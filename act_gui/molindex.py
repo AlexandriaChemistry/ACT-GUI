@@ -62,6 +62,10 @@ _ENCODING = re.compile(rb"encoding\s*=\s*[\"'](?:utf-8|us-ascii|ascii|iso-8859-\
 ## The longest tag of a compound that is taken for one, in bytes
 _MAX_TAG = 65536
 
+## The most bytes before the first compound and after the last one of a
+## file of which a part is written as a file of its own, see extract()
+_MAX_AROUND = 1 << 20
+
 
 @dataclass
 class _Index:
@@ -74,6 +78,12 @@ class _Index:
     ## compounds with it, in the order of the file: the first byte and the
     ## one after the last
     places: Dict[str, List[Tuple[int, int]]] = field(default_factory=dict)
+    ## Where the first compound starts: up to there the file has what comes
+    ## before the compounds, such as the start of the element that holds them
+    first: int = 0
+    ## Where the last compound ends: from there the file has what comes
+    ## after the compounds
+    last: int = 0
 
 
 ## The files of which the places are known, by path, size, time of the last
@@ -170,6 +180,9 @@ def _search(path: str) -> Optional[_Index]:
                     return None
                 for name in names:
                     index.places.setdefault(name, []).append((start, end))
+                if not index.last:
+                    index.first = start
+                index.last = end
                 position = end
     return index if index.places else None
 
@@ -231,3 +244,39 @@ def molecules(path: "os.PathLike[str]", name: str) -> Optional[List[ElementTree.
                 # file or if the file changed
                 return None
     return found
+
+
+def extract(path: "os.PathLike[str]", name: str) -> Optional[bytes]:
+    """!
+    @brief A molprop file with only the compounds with a name, for a
+    program that would read the whole file to find them.
+    @param path The molprop file.
+    @param name The name or the IUPAC name of the compounds.
+    @return The content of a molprop file with the compounds with that
+    name, in the order and the encoding of the file, and with what the
+    file has before and after its compounds. None if the file has no such
+    compound or cannot be read in parts: then the whole file is to be used.
+    @throws OSError if the file cannot be read.
+    """
+    filename = os.fspath(path)
+    index = _index(filename)
+    if index is None or name not in index.places:
+        return None
+    with open(filename, "rb") as handle:
+        size = os.fstat(handle.fileno()).st_size
+        if index.first > _MAX_AROUND or not 0 <= size - index.last <= _MAX_AROUND:
+            return None
+        parts = [handle.read(index.first)]
+        for start, end in index.places[name]:
+            handle.seek(start)
+            parts.append(handle.read(end - start))
+            parts.append(b"\n")
+        handle.seek(index.last)
+        parts.append(handle.read())
+    content = b"".join(parts)
+    try:
+        # What was put together has to be a file like the whole one
+        root = ElementTree.fromstring(content)
+    except ElementTree.ParseError:
+        return None
+    return content if len(root.findall("molecule")) == len(index.places[name]) else None

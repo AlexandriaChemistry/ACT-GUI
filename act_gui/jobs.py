@@ -25,7 +25,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 ## The states a job can be in
 QUEUED, RUNNING, FINISHED, FAILED, CANCELLED = (
@@ -52,8 +52,8 @@ class InputFile:
     """
     ## The name of the file, without a directory
     name: str
-    ## The content
-    text: str
+    ## The content: text, which is written as UTF-8, or the bytes of the file
+    text: Union[str, bytes]
 
 
 def place_files(workdir: Path, options: Mapping[str, Any],
@@ -82,7 +82,10 @@ def place_files(workdir: Path, options: Mapping[str, Any],
             paths = []
             for item in files:
                 path = workdir / Path(item.name).name
-                path.write_text(item.text, encoding="utf-8")
+                if isinstance(item.text, bytes):
+                    path.write_bytes(item.text)
+                else:
+                    path.write_text(item.text, encoding="utf-8")
                 paths.append(path)
             # One file for an option that takes one file
             options[name] = paths[0] if len(paths) == 1 and name not in MULTIPLE else paths

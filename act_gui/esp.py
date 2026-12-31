@@ -514,9 +514,13 @@ def calculation(molecule: Mapping[str, Any], told: Mapping[str, Any],
     "vertices" (x, y and z of each corner after each other, in Angstrom),
     "normals" (the same for the direction out of the surface), "faces" (the
     numbers of the corners of each triangle after each other), and "qm"
-    and "act" with the potential at each corner. With a point to tell
-    about also "marked": its "index", x, y and z in Angstrom, and "qm" and
-    "act" with the two potentials at the point itself.
+    and "act" with the potential at each corner. "at_points" has the
+    points of the quantum chemistry themselves, such that the browser can
+    tell about any of them without another calculation: "positions" (x, y
+    and z of each point after each other, in Angstrom) and "qm" and "act"
+    with the two potentials at each point. With a point to tell about also
+    "marked": its "index", x, y and z in Angstrom, and "qm" and "act" with
+    the two potentials at the point itself, the numbers of "at_points".
     @throws EspError if the file does not describe the calculation, or it
     does not have the point.
     """
@@ -579,15 +583,18 @@ def calculation(molecule: Mapping[str, Any], told: Mapping[str, Any],
                          "normals": _rounded([c for normal in made["normals"] for c in normal], 3),
                          "faces": [n for face in made["faces"] for n in face],
                          "qm": [float("%.4g" % value) for value in on_surface[0]],
-                         "act": [float("%.4g" % value) for value in on_surface[1]]}}
+                         "act": [float("%.4g" % value) for value in on_surface[1]]},
+             "at_points": {"positions": _rounded([c for point in points for c in point], 4),
+                           "qm": [float("%.6g" % value) for value in reference],
+                           "act": [float("%.6g" % value) for value in forcefield]}}
     if mark is not None:
         if isinstance(mark, bool) or not isinstance(mark, int) or not 0 <= mark < len(points):
             raise EspError("The calculation has %d points of the potential, there is no point %s"
                            % (len(points), mark))
-        x, y, z = points[mark]
-        drawn["marked"] = {"index": mark, "x": round(x, 4), "y": round(y, 4), "z": round(z, 4),
-                           "qm": float("%.6g" % reference[mark]),
-                           "act": float("%.6g" % forcefield[mark])}
+        told_at = drawn["at_points"]
+        x, y, z = told_at["positions"][3 * mark:3 * mark + 3]
+        drawn["marked"] = {"index": mark, "x": x, "y": y, "z": z,
+                           "qm": told_at["qm"][mark], "act": told_at["act"][mark]}
     return drawn
 
 
