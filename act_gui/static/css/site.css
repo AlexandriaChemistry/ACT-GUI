@@ -112,3 +112,13 @@ fieldset.axis select { width: 100%; }
 .plotfig { margin: 0; }
 .plotfig img { display: block; width: 100%; max-width: 720px; height: auto; border-radius: 8px; border: 1px solid var(--line);
   background: #ffffff; }
+/* the plot that the script draws: on the ground of a card, with the two
+   colours of the picture, which were checked for colour blindness in both modes */
+:root { --corr-1: #257de0; --corr-2: #f47230; }
+:root[data-theme="dark"] { --corr-1: #338ced; --corr-2: #e76624; }
+#corrplot { background: var(--surface); border: 1px solid var(--line); max-width: 720px; }
+#corrplot:empty { border: 0; }
+#corrplot.empty { padding: 48px 16px; text-align: center; color: var(--muted); }
+.corr-point { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; max-width: 720px; }
+.corr-point p { margin: 0; }
+.corr-point p a { font-weight: 600; }

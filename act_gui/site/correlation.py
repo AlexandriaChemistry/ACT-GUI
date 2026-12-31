@@ -8,14 +8,19 @@
 #
 """!
 @file
-@brief The correlation tool: a picture and the statistics, no values.
+@brief The correlation tool: the points of a plot, without their compounds.
 
 The values of two properties of all compounds are many rows of the
-database, which is not to be had in its entirety. They are therefore
-plotted here, on the server, and the visitor gets the picture, a PNG file,
-and a few numbers about all points together: how many there are, the
-correlation coefficient, the deviations. No names of compounds are in the
-picture and no values are sent.
+database, which is not to be had in its entirety. A visitor gets a few
+numbers about all points together (how many there are, the correlation
+coefficient, the deviations) and where the points are: two numbers for
+each, ordered by value, such that the browser can draw a plot that can be
+zoomed and clicked. Which compound a point is, is not sent with them. A
+click on a point asks for that one compound: one row at a time, as on the
+pages of the compounds, and counted in the same way.
+
+The same plot is also drawn here, as a PNG file: for a browser without
+JavaScript and to save. No names of compounds are in that picture.
 """
 from __future__ import annotations
 
@@ -23,9 +28,9 @@ import io
 import math
 import threading
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
-from .database import Database, DatabaseError, Pairs, PHASES
+from .database import Compound, Database, DatabaseError, Pairs, PHASES
 
 ## The colours of the picture by screen mode: the ground of a card, the text,
 ## the lines of the grid, and the two series. The series are the first two
@@ -38,8 +43,10 @@ THEMES = {
 }
 ## The size of the picture in points of the screen, and the dots per point
 WIDTH, HEIGHT, SCALE = 720, 540, 2
-## The most pictures and statistics that are kept
+## The most plots of which the points, and the most pictures, that are kept
 CACHE_SIZE = 64
+## The number of digits of the positions that the browser gets
+PLOT_DIGITS = 6
 
 
 @dataclass(frozen=True)
@@ -91,6 +98,22 @@ class Result:
     ## Of all points, and of the compounds of the chosen class
     everything: Summary = field(default_factory=Summary)
     chosen: Optional[Summary] = None
+    ## The number of decimals of the values on the two axes
+    digits: Tuple[int, int] = (2, 2)
+    ## Whether the two axes have the same property
+    same: bool = False
+
+
+@dataclass
+class Point:
+    """!
+    @brief One point of a plot: its compound and its two values.
+    """
+    compound: Compound
+    x: float
+    y: float
+    ## The temperature of the two values (K)
+    temperature: float
 
 
 def summarize(x: List[float], y: List[float], same_unit: bool) -> Summary:
@@ -121,24 +144,27 @@ def summarize(x: List[float], y: List[float], same_unit: bool) -> Summary:
 
 class Correlations:
     """!
-    @brief Makes the pictures and the statistics, and keeps the last ones.
+    @brief Makes the points, the statistics and the pictures of plots, and
+    keeps the last ones.
     """
 
     def __init__(self, database: Database) -> None:
         """!
-        @brief Start without pictures.
+        @brief Start without plots.
         @param database The database.
         """
         self.database = database
-        self._kept: Dict[Tuple[Choice, str], Tuple[Result, bytes]] = {}
+        self._values: Dict[Choice, Tuple[Result, Pairs]] = {}
+        self._pictures: Dict[Tuple[Choice, str], bytes] = {}
         self._lock = threading.Lock()
 
-    def _labels(self, choice: Choice) -> Tuple[str, str, str, bool]:
+    def _labels(self, choice: Choice) -> Tuple[str, str, str, Tuple[int, int]]:
         """!
         @brief What is on the axes.
         @param choice What the visitor chose.
-        @return The texts for the two axes, the unit of a difference and
-        whether the two axes have the same property.
+        @return The texts for the two axes, the unit of a difference, empty
+        if the two axes have different properties, and the number of
+        decimals of the values on the two axes.
         @throws DatabaseError for a property or a source that is not there.
         """
         types = {p.propid: p for p in self.database.property_types()}
@@ -154,7 +180,46 @@ class Correlations:
             unit = " (%s)" % kind.unit_text if kind.unit_text else ""
             labels.append("%s%s\n%s, %s" % (kind.name, unit, source[0], phase))
         same = choice.prop_x == choice.prop_y
-        return labels[0], labels[1], types[choice.prop_x].unit_text if same else "", same
+        return (labels[0], labels[1], types[choice.prop_x].unit_text if same else "",
+                (types[choice.prop_x].digits, types[choice.prop_y].digits))
+
+    def values(self, choice: Choice) -> Tuple[Result, Pairs]:
+        """!
+        @brief The statistics and the points of a plot, for the server.
+        @param choice What the visitor chose.
+        @return The statistics, and the points with their compounds.
+        @throws DatabaseError for a choice that cannot be plotted.
+        """
+        with self._lock:
+            if choice in self._values:
+                return self._values[choice]
+        if not (math.isfinite(choice.tmin) and math.isfinite(choice.tmax)):
+            raise DatabaseError("A temperature must be a number")
+        label_x, label_y, unit, digits = self._labels(choice)
+        same = choice.prop_x == choice.prop_y
+        pairs = self.database.pairs(
+            choice.phase_x, choice.prop_x, choice.source_x, choice.phase_y, choice.prop_y,
+            choice.source_y, temperatures=(choice.tmin, choice.tmax),
+            hide_noted=choice.hide_noted, chosen_class=choice.chosen_class)
+        if choice.log_x or choice.log_y:
+            # A logarithmic axis has positive values only
+            keep = [i for i in range(len(pairs.x))
+                    if (not choice.log_x or pairs.x[i] > 0) and (not choice.log_y or pairs.y[i] > 0)]
+            pairs = Pairs(x=[pairs.x[i] for i in keep], y=[pairs.y[i] for i in keep],
+                          chosen=[pairs.chosen[i] for i in keep],
+                          molid=[pairs.molid[i] for i in keep],
+                          temperature=[pairs.temperature[i] for i in keep])
+        result = Result(label_x=label_x, label_y=label_y, unit=unit, digits=digits, same=same,
+                        everything=summarize(pairs.x, pairs.y, same))
+        if choice.chosen_class:
+            inside = [i for i, yes in enumerate(pairs.chosen) if yes]
+            result.chosen = summarize([pairs.x[i] for i in inside],
+                                      [pairs.y[i] for i in inside], same)
+        with self._lock:
+            if len(self._values) >= CACHE_SIZE:
+                self._values.pop(next(iter(self._values)))
+            self._values[choice] = (result, pairs)
+        return result, pairs
 
     def make(self, choice: Choice, theme: str = "light") -> Tuple[Result, bytes]:
         """!
@@ -166,34 +231,57 @@ class Correlations:
         """
         if theme not in THEMES:
             theme = "light"
+        result, pairs = self.values(choice)
         with self._lock:
-            if (choice, theme) in self._kept:
-                return self._kept[choice, theme]
-        if not (math.isfinite(choice.tmin) and math.isfinite(choice.tmax)):
-            raise DatabaseError("A temperature must be a number")
-        label_x, label_y, unit, same = self._labels(choice)
-        pairs = self.database.pairs(
-            choice.phase_x, choice.prop_x, choice.source_x, choice.phase_y, choice.prop_y,
-            choice.source_y, temperatures=(choice.tmin, choice.tmax),
-            hide_noted=choice.hide_noted, chosen_class=choice.chosen_class)
-        if choice.log_x or choice.log_y:
-            # A logarithmic axis has positive values only
-            keep = [i for i in range(len(pairs.x))
-                    if (not choice.log_x or pairs.x[i] > 0) and (not choice.log_y or pairs.y[i] > 0)]
-            pairs = Pairs(x=[pairs.x[i] for i in keep], y=[pairs.y[i] for i in keep],
-                          chosen=[pairs.chosen[i] for i in keep])
-        result = Result(label_x=label_x, label_y=label_y, unit=unit,
-                        everything=summarize(pairs.x, pairs.y, same))
-        if choice.chosen_class:
-            inside = [i for i, yes in enumerate(pairs.chosen) if yes]
-            result.chosen = summarize([pairs.x[i] for i in inside],
-                                      [pairs.y[i] for i in inside], same)
-        made = (result, draw(pairs, choice, result, theme, same))
+            if (choice, theme) in self._pictures:
+                return result, self._pictures[choice, theme]
+        picture = draw(pairs, choice, result, theme, result.same)
         with self._lock:
-            if len(self._kept) >= CACHE_SIZE:
-                self._kept.pop(next(iter(self._kept)))
-            self._kept[choice, theme] = made
-        return made
+            if len(self._pictures) >= CACHE_SIZE:
+                self._pictures.pop(next(iter(self._pictures)))
+            self._pictures[choice, theme] = picture
+        return result, picture
+
+    def points(self, choice: Choice) -> Dict[str, Any]:
+        """!
+        @brief Where the points of a plot are, for the browser to draw them.
+        @param choice What the visitor chose.
+        @return The positions on the two axes, the difference between the
+        two on the vertical one if that is plotted, and the numbers of the
+        points of the chosen class. No compounds: the number of a point is
+        its place by value.
+        @throws DatabaseError for a choice that cannot be plotted.
+        """
+        _, pairs = self.values(choice)
+        y = [b - a for a, b in zip(pairs.x, pairs.y)] if choice.residual else pairs.y
+        return {"x": [_rounded(v) for v in pairs.x], "y": [_rounded(v) for v in y],
+                "chosen": [i for i, yes in enumerate(pairs.chosen) if yes]}
+
+    def point(self, choice: Choice, number: int) -> Optional[Point]:
+        """!
+        @brief The compound of one point of a plot.
+        @param choice What the visitor chose.
+        @param number The number of the point, as in points().
+        @return The point, None if the plot has no such point.
+        @throws DatabaseError for a choice that cannot be plotted.
+        """
+        _, pairs = self.values(choice)
+        if isinstance(number, bool) or not isinstance(number, int) or not 0 <= number < len(pairs.x):
+            return None
+        compound = self.database.compound_of(pairs.molid[number])
+        if compound is None:
+            return None
+        return Point(compound=compound, x=pairs.x[number], y=pairs.y[number],
+                     temperature=pairs.temperature[number])
+
+
+def _rounded(value: float) -> float:
+    """!
+    @brief A position in a plot, with the digits that a plot can show.
+    @param value The value.
+    @return The value with PLOT_DIGITS digits.
+    """
+    return float("%.*g" % (PLOT_DIGITS, value))
 
 
 def draw(pairs: Pairs, choice: Choice, result: Result, theme: str, same: bool) -> bytes:
@@ -247,7 +335,7 @@ def draw(pairs: Pairs, choice: Choice, result: Result, theme: str, same: bool) -
             axes.plot(both, both, color=colors["muted"], linewidth=2, zorder=1)
     # A dot of 8 points with a ring in the colour of the ground, so that
     # dots that overlap can be told apart
-    groups = [("All compounds" if choice.chosen_class else "", [not c for c in pairs.chosen]),
+    groups = [("Other compounds" if choice.chosen_class else "", [not c for c in pairs.chosen]),
               (choice.chosen_class, pairs.chosen)]
     for number, (name, member) in enumerate(groups):
         chosen_x = [a for a, yes in zip(x, member) if yes]

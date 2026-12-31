@@ -201,37 +201,81 @@ class SitePagesTest(unittest.TestCase):
 
     def test_4_correlation(self):
         """!
-        @brief The picture comes from the server, in the screen mode of
-        the page, and a choice of phase asks for the page again.
+        @brief The plot is drawn in the page, in its screen mode, and can
+        be zoomed. A click on a point shows its compound. A choice of phase
+        asks for the page again.
         """
         self.browser.get(self.base + "/correlation")
-        loaded = "var p = document.getElementById('corr'); return p.complete ? p.naturalWidth : 0"
-        self.assertEqual(1440, self.wait(lambda b: b.execute_script(loaded)))
-        self.assertNotIn("theme=dark", self.find("#corr").get_attribute("src"))
+        dots = "return document.querySelectorAll('#corrplot svg circle:not(.marked)').length"
+        self.assertEqual(4, self.wait(lambda b: b.execute_script(dots)))
+        self.assertTrue(self.find("#corr-hint").is_displayed())
+        self.assertFalse(self.find("#corr-point").is_displayed())
+        # The picture of the server is for a browser without the script
+        self.assertEqual([], self.browser.find_elements(By.CSS_SELECTOR, "#corrplot ~ img, .plotfig > img"))
+        # The page holds no values and no names: no script data, no table of points
+        source = self.browser.page_source
+        for word in ("234.8", "238.4", "ethanol", "oxidane", "benzene"):
+            self.assertNotIn(word, source)
+        self.assertEqual(1, len(self.browser.find_elements(By.CSS_SELECTOR, "table.stats tbody tr")))
+        self.assertEqual([], self.browser.find_elements(By.CSS_SELECTOR, "input[name=filename]"))
+        self.assertNotIn("Save Data", source)
+        colour = "return document.querySelector('#corrplot svg g[fill]').getAttribute('fill')"
+        light = self.browser.execute_script(colour)
         self.shot("correlation")
+        # A click on the second point from the left: ethanol
+        places = self.browser.execute_script(
+            "return [...document.querySelectorAll('#corrplot svg circle:not(.marked)')].map(c => {"
+            "const b = c.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })"
+            ".sort((a, b) => a[0] - b[0])")
+        self.browser.execute_script("window.scrollTo(0, 0)")
+        click = ("var e = document.querySelector('#corrplot'), o = {bubbles: true, button: 0, "
+                 "clientX: arguments[0], clientY: arguments[1]};"
+                 "e.dispatchEvent(new PointerEvent('pointerdown', o));"
+                 "window.dispatchEvent(new PointerEvent('pointerup', o));")
+        self.browser.execute_script(click, places[1][0], places[1][1])
+        link = self.wait(lambda b: b.find_elements(By.CSS_SELECTOR, "#corr-point a"))[0]
+        self.assertEqual("ethanol", link.text)
+        self.assertTrue(link.get_attribute("href").endswith("/compound/ethanol-trans"))
+        shown = self.find("#corr-point").text
+        self.assertIn("234.8", shown)
+        self.assertIn("238.4", shown)
+        self.assertIn("298.15", shown)
+        self.assertEqual(1, len(self.browser.find_elements(By.CSS_SELECTOR, "#corrplot circle.marked")))
+        self.shot("correlation-point")
+        # Next to the points nothing is found
+        self.browser.execute_script(click, places[1][0] + 40, places[1][1] - 40)
+        self.assertEqual("ethanol", self.find("#corr-point a").text)
+        # The wheel zooms, a double click shows all again
+        self.browser.execute_script(
+            "document.querySelector('#corrplot').dispatchEvent(new WheelEvent('wheel', "
+            "{bubbles: true, cancelable: true, deltaY: -300, clientX: arguments[0], clientY: arguments[1]}))",
+            places[1][0], places[1][1])
+        self.wait(lambda b: b.find_elements(By.CSS_SELECTOR, "#corrplot .plot-reset"))
+        self.assertLess(self.browser.execute_script(dots), 4)
+        self.find("#corrplot .plot-reset").click()
+        self.assertEqual(4, self.browser.execute_script(dots))
+        # The colours of the plot follow the screen mode
         self.find("#theme").click()
         self.assertEqual("dark", self.theme())
-        self.assertIn("theme=dark", self.find("#corr").get_attribute("src"))
-        self.assertEqual(1440, self.wait(lambda b: b.execute_script(loaded)))
+        self.assertNotEqual(light, self.browser.execute_script(colour))
         self.find("#theme").click()
-        self.assertNotIn("theme=dark", self.find("#corr").get_attribute("src"))
-        # The page holds no values: no script data, no table of points
-        source = self.browser.page_source
-        self.assertNotIn("234.8", source)
-        self.assertEqual(1, len(self.browser.find_elements(By.CSS_SELECTOR, "table.stats tbody tr")))
+        self.assertEqual(light, self.browser.execute_script(colour))
         # Another phase on the horizontal axis: the properties of that phase
         Select(self.find("#c-px")).select_by_value("liquid")
         self.wait(lambda b: "px=liquid" in b.current_url)
         chosen = Select(self.find("#c-x")).first_selected_option
         self.assertEqual("Liquid density", chosen.text)
-        self.assertEqual(1440, self.wait(lambda b: b.execute_script(loaded)))
-        # A class is told apart, with statistics of its own
+        self.assertEqual(4, self.wait(lambda b: b.execute_script(dots)))
+        # A class is told apart, with statistics of its own and a key in the plot
         Select(self.find("#c-px")).select_by_value("gas")
         self.wait(lambda b: "px=gas" in b.current_url)
         Select(self.find("#c-class")).select_by_value("alcohol")
         self.find(".corr-form button[type=submit]").click()
         self.wait(lambda b: "class=alcohol" in b.current_url)
         self.assertEqual(2, len(self.browser.find_elements(By.CSS_SELECTOR, "table.stats tbody tr")))
+        self.assertEqual(4, self.wait(lambda b: b.execute_script(dots) - 2))
+        self.assertEqual(2, len(self.browser.find_elements(By.CSS_SELECTOR, "#corrplot svg g.legend")))
+        self.shot("correlation-class")
 
     def test_5_nothing_from_elsewhere(self):
         """!

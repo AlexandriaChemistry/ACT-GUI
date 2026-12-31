@@ -10,19 +10,11 @@
  * @file
  * What the script adds to the pages of the website, which are complete
  * without it: the screen mode, the completion of the search box, the tabs
- * and the structure viewer of a compound, and the forms of the correlation tool.
+ * and the structure viewer of a compound, and the forms and the plot of the
+ * correlation tool.
  */
 
 const root = document.documentElement;
-
-/** Show the picture of the correlation that fits the screen mode. */
-function themedPictures() {
-  const picture = document.getElementById("corr");
-  if (!picture) return;
-  if (!picture.dataset.light) picture.dataset.light = picture.getAttribute("src");
-  const wanted = root.dataset.theme === "dark" ? picture.dataset.dark : picture.dataset.light;
-  if (picture.getAttribute("src") !== wanted) picture.setAttribute("src", wanted);
-}
 
 /** The button that changes the screen mode. */
 function themeButton() {
@@ -35,7 +27,6 @@ function themeButton() {
     root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
     try { window.localStorage.setItem("theme", root.dataset.theme); } catch (e) { /* no storage */ }
     label();
-    themedPictures();
     document.dispatchEvent(new CustomEvent("themechange"));
   });
 }
@@ -162,9 +153,19 @@ function dependentChoices() {
   }
 }
 
+/** The plot of the correlation tool, which is loaded on its page only. */
+function correlationTool() {
+  const host = document.getElementById("corrplot");
+  if (!host) return;
+  import("./site-correlation.js").then(tool => tool.correlationPlot(host)).catch(() => {
+    host.classList.add("empty");
+    host.textContent = "The plot could not be drawn.";
+  });
+}
+
 themeButton();
-themedPictures();
 completion();
 compoundTabs();
 structureViewer();
 dependentChoices();
+correlationTool();

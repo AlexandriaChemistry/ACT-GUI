@@ -18,7 +18,7 @@ from pathlib import Path
 from act_gui.site import database as db_module
 from act_gui.site.database import (PAGE_SIZE, SUGGESTIONS, Database, DatabaseError, compound_name,
                                    family)
-from tests.site_fixture import ALKANES, HIDDEN_VALUE, build_database
+from tests.site_fixture import ALKANES, HIDDEN_VALUE, SECRET_VALUE, build_database
 
 
 class DatabaseTest(unittest.TestCase):
@@ -272,13 +272,19 @@ class DatabaseTest(unittest.TestCase):
         of measured values the preferred one.
         """
         pairs = self.db.pairs("gas", 12, 1, "gas", 12, 2)
-        self.assertEqual([-241.8, -234.8, -201.0, 82.9], sorted(pairs.x))
-        self.assertEqual(4, len(pairs.y))
+        # By value, not in the order of the database
+        self.assertEqual([-241.8, -234.8, -201.0, 82.9], pairs.x)
+        self.assertEqual([-241.2, SECRET_VALUE, -200.2, 500.0], pairs.y)
         self.assertEqual([False] * 4, pairs.chosen)
+        self.assertEqual([298.15] * 4, pairs.temperature)
+        # The compound of each point, for the server
+        self.assertEqual(["water", "ethanol-trans", "methanol", "benzene"],
+                         [self.db.compound_of(molid).name for molid in pairs.molid])
+        self.assertIsNone(self.db.compound_of(99999))
         hidden = self.db.pairs("gas", 12, 1, "gas", 12, 2, hide_noted=True)
         self.assertEqual([-241.8, -234.8, -201.0], sorted(hidden.x))
         alcohols = self.db.pairs("gas", 12, 1, "gas", 12, 2, chosen_class="alcohol")
-        self.assertEqual(2, sum(alcohols.chosen))
+        self.assertEqual([False, True, True, False], alcohols.chosen)
         cold = self.db.pairs("gas", 12, 1, "gas", 12, 2, temperatures=(0.0, 100.0))
         self.assertEqual([], cold.x)
         across = self.db.pairs("liquid", 1, 1, "gas", 12, 1)

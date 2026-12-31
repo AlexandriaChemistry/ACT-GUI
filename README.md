@@ -743,10 +743,13 @@ What a visitor gets:
   The page is complete without JavaScript;
 - `/search`, compounds with measured values in ranges that the visitor
   gives: names, not values;
-- `/correlation`, one property or source against another. The plot is
-  drawn on the server and sent as a picture, with the number of compounds,
-  the correlation coefficient, the RMSD and the mean deviation. The values
-  and the names of the compounds are not sent;
+- `/correlation`, one property or source against another, with the number
+  of compounds, the correlation coefficient, the RMSD and the mean
+  deviation. The plot is drawn in the browser, as the plots of the desktop
+  program are: the wheel zooms, dragging moves it, a double click shows all
+  of it again, and a click on a point shows its compound, its two values
+  and a link to its page. The plot can be saved as a picture; there is no
+  button that saves the values;
 - `/properties`, `/forcefields` and `/about/NAME`, the properties that the
   database has and the text pages.
 
@@ -761,12 +764,23 @@ The database is given out a few rows at a time, never as a whole:
   `act_gui/site/database.py`, with every word of a visitor as a parameter
   of a statement, never as part of it.
 - A list is a page of 25 compounds. No address returns a table, a search
-  result with values, the points of a plot or the file, and nothing in an
-  address changes the size of a page.
+  result with values or the file, and nothing in an address changes the
+  size of a page.
+- The correlation tool is the one place where many values leave the server
+  at once. For a plot that can be zoomed and clicked the browser gets where
+  the points are (`/correlation/points`): two numbers for each point, in
+  six digits, ordered by value. Which compound a point is, is not in that
+  answer, and neither is the order of the database. A click asks for the
+  compound of that one point (`/correlation/point`), which counts as a
+  page. Somebody who wants the values with their compounds has to ask for
+  them one at a time, as on the pages of the compounds. For a browser
+  without JavaScript the server draws the same plot as a picture
+  (`/correlation.png`).
 - Only sources and classes that the database marks for the website
   (`website = 1`) are shown, counted or searched.
 - One address can ask for 120 pages and 20 plots in a minute (`requests_per_minute`
-  and `plots_per_minute` of `SiteSettings`). `robots.txt` asks programs to
+  and `plots_per_minute` of `SiteSettings`). The page of the correlation
+  tool and the points of its plot each count as a plot. `robots.txt` asks programs to
   wait ten seconds between pages and to leave the search and the
   correlation tool alone. This makes reading out the database page by page
   slow and visible in the log of the web server; it cannot make it
