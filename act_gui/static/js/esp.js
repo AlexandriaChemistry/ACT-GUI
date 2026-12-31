@@ -181,8 +181,11 @@ function numbers() {
     ` and the mean of the force field minus the quantum chemistry ${told(calculation.mse)} ${calculation.unit}.`;
 }
 
-/** Draw the atoms of the calculation that is shown, and its surface. */
-function drawCalculation() {
+/**
+ * Draw the atoms of the calculation that is shown, and its surface.
+ * @param {boolean} [keep] Whether the view stays as it is, for a calculation that is shown already.
+ */
+function drawCalculation(keep = false) {
   const calculation = shown.data.calculations[shown.index];
   $("#esp-what").textContent = [calculation.method, calculation.basisset].filter(Boolean).join("/") +
     (calculation.datafile ? `, calculation ${calculation.datafile}` : "") + (shown.label ? `; force field ${shown.label}` : "");
@@ -206,6 +209,7 @@ function drawCalculation() {
   }
   const v = viewer;
   if (!v) return;
+  const view = keep ? v.getView() : null;
   v.resize();
   v.removeAllModels();
   v.removeAllShapes();
@@ -219,7 +223,7 @@ function drawCalculation() {
   if (marked) v.addSphere({ center: { x: marked.x, y: marked.y, z: marked.z }, radius: 0.32, color: MARK });
   $("#esp-stage").dataset.marked = marked ? String(marked.index) : "";
   drawSurface();
-  v.zoomTo();
+  if (view) v.setView(view); else v.zoomTo();
   v.render();
 }
 
@@ -236,19 +240,55 @@ function showing(what) {
 }
 
 /**
+ * Tell about one of the points of the quantum chemistry of a compound, and
+ * about no other: the task mp_esp gives all points, so another point of a
+ * compound needs no other calculation.
+ * @param {object} data What the task mp_esp gave.
+ * @param {object} [mark] The point: datafile, the data file of its calculation, the first calculation without it, and point, its place among the points of that calculation. Without it no point is told about.
+ * @returns {object|null} The point, see the task mp_esp, null for none.
+ * @throws {Error} If the compound does not have the calculation or the point.
+ */
+export function markPotential(data, mark) {
+  let found = null, point = null;
+  if (mark) {
+    const any = mark.datafile === null || mark.datafile === undefined;
+    found = data.calculations.find(c => any || c.datafile === mark.datafile);
+    if (!found) throw new Error(`The compound has no potential of the calculation ${mark.datafile}`);
+    const at = found.at_points, n = mark.point;
+    if (!at || !Number.isInteger(n) || n < 0 || n >= at.qm.length) {
+      throw new Error(`The calculation has ${found.points} points of the potential, there is no point ${n}`);
+    }
+    point = { index: n, x: at.positions[3 * n], y: at.positions[3 * n + 1], z: at.positions[3 * n + 2], qm: at.qm[n], act: at.act[n] };
+  }
+  for (const calculation of data.calculations) delete calculation.marked;
+  if (found) found.marked = point;
+  return point;
+}
+
+/**
  * Show the potentials of a compound.
  * @param {object} data  What the task mp_esp gave: the name of the compound and its calculations.
  * @param {string} title The name of the compound for the user.
  * @param {string} label The force field, for the user.
+ * @param {object} [mark] A point of the quantum chemistry to tell about, see markPotential.
+ * @returns {object|null} The point that is told about, null for none.
+ * @throws {Error} If the compound does not have the point: then nothing changes.
  */
-export function showPotential(data, title, label) {
-  shown.data = data;
+export function showPotential(data, title, label, mark) {
+  const marked = markPotential(data, mark);
   // The calculation with the point that is told about, if there is one
-  shown.index = Math.max(0, data.calculations.findIndex(c => c.marked));
-  shown.ranges = {};
+  const index = Math.max(0, data.calculations.findIndex(c => c.marked));
+  // The same calculation as is shown, for another of its points: what is
+  // shown of it, the colours and the view stay as the user left them
+  const same = shown.data === data && shown.index === index && !$("#esp-card").hidden;
+  shown.data = data;
+  shown.index = index;
   shown.label = label;
-  shown.what = "qm";
-  $$("#esp-show button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === "qm"));
+  if (!same) {
+    shown.ranges = {};
+    shown.what = "qm";
+    $$("#esp-show button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === "qm"));
+  }
   $("#esp-card").hidden = false;
   $("#esp-name").textContent = `Electrostatic potential of ${title || data.name}`;
   const select = $("#esp-calc");
@@ -256,8 +296,9 @@ export function showPotential(data, title, label) {
   data.calculations.forEach((c, i) => select.append(el("option", { value: String(i) }, c.datafile || `Calculation ${i + 1}`)));
   select.value = String(shown.index);
   $("#esp-calcfield").hidden = data.calculations.length < 2;
-  drawCalculation();
+  drawCalculation(same);
   $("#esp-card").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  return marked;
 }
 
 /** Hide the potentials, for instance when another molprop file is opened. */

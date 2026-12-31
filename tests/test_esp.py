@@ -418,6 +418,24 @@ class DigestTest(unittest.TestCase):
             # The rest is what it is without
             self.assertEqual(esp.digest(data)["calculations"][0],
                              {key: value for key, value in found.items() if key != "marked"})
+            # The point is one of the points that are all told, such that
+            # the page can tell about another one without a calculation
+            every = found["at_points"]
+            self.assertEqual(marked, {"index": 17, "x": every["positions"][51],
+                                      "y": every["positions"][52], "z": every["positions"][53],
+                                      "qm": every["qm"][17], "act": every["act"][17]})
+        every = esp.digest(data)["calculations"][0]["at_points"]
+        count = len(where["points"]["positions"])
+        self.assertEqual((3 * count, count, count),
+                         (len(every["positions"]), len(every["qm"]), len(every["act"])))
+        for number in (0, count // 2, count - 1):
+            for axis in range(3):
+                self.assertAlmostEqual(10 * where["points"]["positions"][number][axis],
+                                       every["positions"][3 * number + axis], places=3)
+            self.assertAlmostEqual(where["potential"]["qm"][number], every["qm"][number],
+                                   delta=1e-5 * abs(every["qm"][number]))
+            self.assertAlmostEqual(where["potential"]["act"][number], every["act"][number],
+                                   delta=1e-5 * abs(every["act"][number]))
         self.assertNotIn("marked", esp.digest(data)["calculations"][0])
         last = len(where["points"]["positions"]) - 1
         self.assertEqual(last, esp.digest(data, {"point": last})["calculations"][0]["marked"]["index"])

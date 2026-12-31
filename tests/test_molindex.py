@@ -14,6 +14,7 @@ file up to it.
 import os
 import tempfile
 import unittest
+import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 from unittest import mock
 
@@ -168,6 +169,45 @@ class MolindexTest(unittest.TestCase):
             self.assertIsNone(molindex.molecules(path, "w2"), name)
             with self.assertRaises(evaluation.EvaluationError, msg=name):
                 evaluation.structure([path], "w2", "0008")
+
+    def test_file_with_one_compound(self):
+        """!
+        @brief The compounds with a name as a molprop file of their own,
+        for a program that would read the whole file: what the file has
+        around its compounds and those compounds, as the bytes of the file.
+        """
+        path = self.write(MOLPROP)
+        only = molindex.extract(path, "w2")
+        self.assertTrue(only.startswith(MOLPROP.split("<molecule ")[0].encode()))
+        self.assertTrue(only.endswith(b"</molecules>\n"))
+        root = ElementTree.fromstring(only)
+        self.assertEqual("molecules", root.tag)
+        self.assertEqual([["0007", "0008"]], datafiles(root.findall("molecule")))
+        self.assertEqual("w2", root.find("molecule").get("molname"))
+        # The same compound, read from the file with it only
+        other = self.dir / "only.xml"
+        other.write_bytes(only)
+        self.assertEqual(evaluation.structure([path], "w2", "0007"),
+                         evaluation.structure([other], "water#water", "0007"))
+        self.assertEqual([], molindex.molecules(other, "water"))
+        # All compounds with the name, in the encoding of the file
+        path = self.write(NAMES, "names.xml")
+        only = molindex.extract(path, "twice")
+        self.assertEqual([["a"], ["c"]], datafiles(ElementTree.fromstring(only).findall("molecule")))
+        only = molindex.extract(path, "caf\u00e9 & more")
+        self.assertIn("caf\u00e9 &amp; more".encode("iso-8859-1"), only)
+        self.assertNotIn("caf\u00e9".encode("utf-8"), only)
+        self.assertEqual(['a>b "c"'], [molecule.get("molname")
+                                       for molecule in ElementTree.fromstring(only).findall("molecule")])
+        # No such compound, and files that are not read in parts: the whole file is to be used
+        for name in ("nothing", "tw", ""):
+            self.assertIsNone(molindex.extract(path, name), name)
+        comment = self.write(MOLPROP.replace("<molecules>", "<molecules><!-- none -->"), "comment.xml")
+        self.assertIsNone(molindex.extract(comment, "w2"))
+        with mock.patch.object(molindex, "_MAX_AROUND", 10):
+            self.assertIsNone(molindex.extract(path, "twice"))
+        with self.assertRaises(OSError):
+            molindex.extract(self.dir / "none.xml", "w2")
 
     def test_file_that_cannot_be_read(self):
         """!

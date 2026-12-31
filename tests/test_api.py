@@ -15,6 +15,7 @@ import json
 import tempfile
 import time
 import unittest
+import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -27,7 +28,7 @@ from act_gui.plots import PlotError
 from act_gui.settings import Settings
 from act_gui.tasks import TASKS
 from tests.test_jobs import FakeRun
-from tests.test_evaluation import ION_WATER
+from tests.test_evaluation import ION_WATER, MOLPROP
 from tests.test_esp import told as potential_of_water
 from tests.test_uploads import FF, MP, SDF
 
@@ -1030,6 +1031,35 @@ class ApiTest(unittest.TestCase):
                                               len(found["surface"]["act"])))
         # The file of gentop can be had as well
         self.assertIn("esp", job["files"])
+        # All points are told, such that the page can tell about any of them
+        every = found["at_points"]
+        self.assertEqual((3 * found["points"], found["points"], found["points"]),
+                         (len(every["positions"]), len(every["qm"]), len(every["act"])))
+
+        # gentop reads the whole molprop file to find the compound: of a file
+        # that has the compound it gets a file with that compound only, which
+        # the molprop file of this test does not have by that name
+        both = MOLPROP.encode("iso-8859-1")
+        large = self.upload("both.xml", "molprop", both).json()["id"]
+        for name, datafiles in (("water", ["0001"]), ("w2", ["0007", "0008"])):
+            one = dict(body, potential={"molprop": large, "compound": name})
+            job = self.wait(self.client.post("/api/jobs", headers=self.headers, json=one).json()["id"])
+            self.assertEqual("finished", job["status"], job["error"])
+            options = self.run.calls[-1]["options"]
+            self.assertEqual("compound.xml", options["charges"].name)
+            self.assertEqual(options["esp"].parent, options["charges"].parent)
+            self.assertEqual(name + "|Train\n", options["sel"].read_text())
+            content = options["charges"].read_bytes()
+            self.assertLess(len(content), len(both))
+            molecules = ElementTree.fromstring(content).findall("molecule")
+            self.assertEqual([datafiles], [[experiment.get("datafile")
+                                            for experiment in molecule.findall("experiment")]
+                                           for molecule in molecules])
+        # A compound that the file does not have: gentop gets the file and tells so
+        none = dict(body, potential={"molprop": large, "compound": "ethanol"})
+        self.wait(self.client.post("/api/jobs", headers=self.headers, json=none).json()["id"])
+        self.assertEqual(self.settings.uploads_dir / (large + ".xml"),
+                         self.run.calls[-1]["options"]["charges"])
 
         # One of the points of the quantum chemistry is told about, which
         # is for the server and not for gentop

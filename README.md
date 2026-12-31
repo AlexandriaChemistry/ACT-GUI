@@ -294,7 +294,10 @@ potential a click on a point shows the potential of its compound on the
 surface described above, made with the force field that was compared or
 trained, with the point that was clicked as an orange sphere and the
 potentials of the quantum chemistry and of the force field at that point
-under it. This needs a version of ACT newer than 1.98, of which `train_ff`
+under it. The potential of a compound is computed for the first of its
+points that is clicked and kept by the page: another point of the same
+compound is shown at once, with the surface as it was turned and coloured.
+This needs a version of ACT newer than 1.98, of which `train_ff`
 tells in its result in JSON the calculation of each potential energy
 (`potential_energies` of a compound) and where the points of each compound
 are in the file of `-espcorr` (`esp`: the first point and the number of

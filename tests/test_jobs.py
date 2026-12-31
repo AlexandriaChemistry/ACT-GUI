@@ -176,6 +176,21 @@ class JobTest(unittest.TestCase):
         self.assertEqual(job.workdir / "atomtypes.csv", job.files["f"])
         self.assertEqual(job.workdir / "forcefield.xml", job.files["o"])
 
+    def test_input_file_of_bytes(self):
+        """!
+        @brief An input file can be bytes, which are written as they are:
+        a part of a file of the user keeps its encoding.
+        """
+        content = '<?xml version="1.0" encoding="ISO-8859-1"?>\n<a b="caf\u00e9"/>\n'.encode("iso-8859-1")
+        job = self.manager.submit("gentop", "gentop", {},
+                                  inputs={"charges": [jobs.InputFile("compound.xml", content)],
+                                          "sel": [jobs.InputFile("selection.dat", "caf\u00e9|Train\n")]})
+        self.assertTrue(wait_for(job, (jobs.FINISHED,)))
+        options = self.run.calls[0]["options"]
+        self.assertEqual(job.workdir / "compound.xml", options["charges"])
+        self.assertEqual(content, options["charges"].read_bytes())
+        self.assertEqual("caf\u00e9|Train\n".encode("utf-8"), options["sel"].read_bytes())
+
     def test_files_without_an_option_and_digest(self):
         """!
         @brief Files that the command writes unasked are kept by name if

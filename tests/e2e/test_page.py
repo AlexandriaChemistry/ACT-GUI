@@ -197,6 +197,37 @@ class PageTest(unittest.TestCase):
         """
         return WebDriverWait(self.browser, seconds).until(condition)
 
+    def click_plot_point(self, number):
+        """!
+        @brief Click a point of the plot of a comparison, once the page
+        stands still: it moves for a while to show what a click gave, and a
+        click on a plot that moves misses its point.
+        @param number The point, as the so-maniest that is drawn of the
+        first series.
+        @return The number of points that are drawn of that series.
+        """
+        script = self.browser.execute_script
+        still, last = 0, None
+        for _ in range(100):
+            script("document.getElementById('evplot').scrollIntoView({ block: 'center' })")
+            now = script("return window.scrollY")
+            still = still + 1 if now == last else 0
+            last = now
+            if still >= 3:
+                break
+            time.sleep(0.1)
+        place = script("""
+            const svg = document.querySelector('#evplot svg'), box = svg.getBoundingClientRect();
+            const scale = box.width / svg.viewBox.baseVal.width;
+            const path = [...svg.querySelectorAll('g path')].filter(p => p.getAttribute('stroke-linecap') === 'round')[0];
+            const points = path.getAttribute('d').slice(1).split('M').map(d => d.split('h')[0].trim().split(' ').map(Number));
+            const [x, y] = points[arguments[0]];
+            return [x * scale - box.width / 2, y * scale - box.height / 2, points.length];""", number)
+        svg = self.browser.find_element(By.CSS_SELECTOR, "#evplot svg")
+        ActionChains(self.browser).move_to_element_with_offset(
+            svg, int(round(place[0])), int(round(place[1]))).click().perform()
+        return place[2]
+
     def saved_pdf(self, button, name):
         """!
         @brief Press a button that saves a plot and check the file. Without
@@ -2208,20 +2239,7 @@ class PageTest(unittest.TestCase):
         self.assertIn("3638 Train", self.text("#ev-plotnote"))
         self.assertIn("potential of its compound on a surface", self.text("#ev-plotnote"))
 
-        def click_point(number):
-            """Click the point that is drawn as the so-maniest"""
-            script("document.getElementById('evplot').scrollIntoView({ block: 'center' })")
-            place = script("""
-                const svg = document.querySelector('#evplot svg'), box = svg.getBoundingClientRect();
-                const scale = box.width / svg.viewBox.baseVal.width;
-                const path = [...svg.querySelectorAll('g path')].filter(p => p.getAttribute('stroke-linecap') === 'round')[0];
-                const points = path.getAttribute('d').slice(1).split('M').map(d => d.split('h')[0].trim().split(' ').map(Number));
-                const [x, y] = points[arguments[0]];
-                return [x * scale - box.width / 2, y * scale - box.height / 2, points.length];""", number)
-            svg = self.browser.find_element(By.CSS_SELECTOR, "#evplot svg")
-            ActionChains(self.browser).move_to_element_with_offset(
-                svg, int(round(place[0])), int(round(place[1]))).click().perform()
-            return place[2]
+        click_point = self.click_plot_point
 
         # The compounds are in the order of the file: 1-butanol has the first points
         self.assertEqual(3638, click_point(0))
@@ -2243,6 +2261,21 @@ class PageTest(unittest.TestCase):
         self.assertEqual(1, len(self.browser.find_elements(By.CSS_SELECTOR, "#evplot circle.marked")))
         script("document.getElementById('esp-card').scrollIntoView({ block: 'center' })")
         self.shot("23-potential-of-a-point")
+        # Another point of the same compound: its potential is there, so
+        # nothing is computed, and what is shown stays as it was left
+        self.assertEqual("1", card.get_attribute("data-computed"))
+        self.click('#esp-show button[data-v="act"]')
+        self.wait(lambda b: stage.get_attribute("data-shown") == "act")
+        click_point(5)
+        self.wait(lambda b: stage.get_attribute("data-marked") != str(marked) or self.errors())
+        self.assertEqual("", self.errors())
+        self.assertEqual("1", card.get_attribute("data-computed"))
+        self.assertEqual(name, self.text("#esp-name"))
+        self.assertEqual("act", stage.get_attribute("data-shown"))
+        self.assertNotEqual(told, self.text("#esp-marked"))
+        self.assertEqual(int(stage.get_attribute("data-marked")) + 1,
+                         int(self.text("#esp-marked").split()[5]))
+        self.assertNotIn("another potential", self.text("#toast"))
         # A point of another compound: the potential of that one
         self.click("#esp-close")
         click_point(3000)
@@ -2250,8 +2283,17 @@ class PageTest(unittest.TestCase):
                   or self.errors(), 120)
         self.assertEqual("", self.errors())
         self.assertNotEqual(name, self.text("#esp-name"))
+        self.assertEqual("2", card.get_attribute("data-computed"))
+        self.assertEqual("qm", stage.get_attribute("data-shown"))
         # The point of the molprop file is the one of the plot
         self.assertNotIn("another potential", self.text("#toast"))
+        # Back to the first compound: its potential was kept
+        click_point(0)
+        self.wait(lambda b: b.find_element(By.ID, "esp-name").text == name or self.errors())
+        self.assertEqual("", self.errors())
+        self.assertEqual("2", card.get_attribute("data-computed"))
+        self.assertEqual(str(marked), stage.get_attribute("data-marked"))
+        self.assertEqual(told, self.text("#esp-marked"))
         self.click("#esp-close")
 
         # The potential energy: the structure of the calculation and its energies
@@ -2302,20 +2344,7 @@ class PageTest(unittest.TestCase):
             self.skipTest("The program does not tell which calculation a point is of")
         self.assertIn("16 Train", self.text("#ev-plotnote"))
 
-        def click_point(number):
-            """Click the point that is drawn as the so-maniest"""
-            script("document.getElementById('evplot').scrollIntoView({ block: 'center' })")
-            place = script("""
-                const svg = document.querySelector('#evplot svg'), box = svg.getBoundingClientRect();
-                const scale = box.width / svg.viewBox.baseVal.width;
-                const path = [...svg.querySelectorAll('g path')].filter(p => p.getAttribute('stroke-linecap') === 'round')[0];
-                const points = path.getAttribute('d').slice(1).split('M').map(d => d.split('h')[0].trim().split(' ').map(Number));
-                const [x, y] = points[arguments[0]];
-                return [x * scale - box.width / 2, y * scale - box.height / 2, points.length];""", number)
-            svg = self.browser.find_element(By.CSS_SELECTOR, "#evplot svg")
-            ActionChains(self.browser).move_to_element_with_offset(
-                svg, int(round(place[0])), int(round(place[1]))).click().perform()
-            return place[2]
+        click_point = self.click_plot_point
 
         seen = []
         for number in (0, 15, 7, 3):
