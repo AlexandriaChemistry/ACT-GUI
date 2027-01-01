@@ -22,16 +22,22 @@ In development. What is there:
   charges; energy minimization with the original structure superimposed,
   the RMSD and the energy terms, optionally with the bond lengths, or the
   bond lengths and angles, constrained to the reference values of the force
-  field; normal modes with the infrared spectrum,
+  field, and optionally with a search for the lowest minimum among the
+  conformations of the compound, made by rotation around its bonds and
+  inversion of its amine nitrogens, which tells the energy below the first
+  minimum and the shortest distances between atoms that are not bonded;
+  normal modes with the infrared spectrum,
   the animated vibrations and the thermochemistry, which tells the number
   of rotatable bonds and adds the gas constant for each of them to the
   standard entropy, for the other conformations of a flexible compound,
-  unless that is switched off; short simulations with
+  unless that is switched off, optionally of the lowest minimum among the
+  conformations as well; short simulations with
   the energies plotted while the simulation runs and the trajectory
   animated afterwards. A simulation can be at constant temperature, with
   beads for path integral molecular dynamics: with the thermochemistry of
   a compound next to that of the normal modes, with the same entropy for
-  the rotatable bonds, or for a dimer a wall, the
+  the rotatable bonds and from the lowest minimum among the conformations,
+  unless that search is switched off, or for a dimer a wall, the
   binding energy and the distribution of the distance.
 
 The viewer of the molecule shows what a molecule has besides its atoms

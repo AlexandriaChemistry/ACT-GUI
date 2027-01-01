@@ -714,6 +714,125 @@ class PageTest(unittest.TestCase):
         self.assertEqual("", self.errors())
 
     @unittest.skipUnless(os.path.isdir(TESTDATA), "ACT_TESTDATA is not set")
+    def test_2b3c_lowest_minimum_among_conformations(self):
+        """!
+        @brief The minimization and the normal mode analysis look for the
+        lowest minimum among conformations when that is ticked, and tell
+        what they found; the thermochemistry of a simulation does so unless
+        it is switched off.
+        """
+        self.open_page()
+        shown = lambda ident: self.browser.find_element(By.ID, ident).is_displayed()  # noqa: E731
+        ticked = lambda ident: self.browser.find_element(By.ID, ident).is_selected()  # noqa: E731
+        # A structure of 1-butanol of which the minimum is not the lowest one
+        data = Path(TESTDATA)
+        self.browser.find_element(By.ID, "fffile").send_keys(str(data / "forcefields" / "ACS-pg1.xml"))
+        self.browser.find_element(By.ID, "molfile").send_keys(str(data / "molecules" / "1-butanol.pdb"))
+        self.wait(lambda b: len(b.find_elements(By.CSS_SELECTOR, "#qtable tr.pick")) == 15
+                  and "ACS-pg1.xml" in b.find_element(By.ID, "molchips").text)
+        self.click('#tasks button[data-tab="minimize"]')
+        if not shown("min-conf-box"):
+            self.skipTest("This alexandria program does not search conformations")
+        self.assertFalse(ticked("min-conf"))
+
+        def change():
+            """The change in potential energy of the minimization, kJ/mol"""
+            return float(self.text("#dE").split()[0].replace("−", "-"))
+
+        # Without the search: the minimum next to the structure
+        self.click("#run-min")
+        self.wait(lambda b: b.find_element(By.ID, "min-pill").text == "Converged")
+        self.assertEqual("", self.errors())
+        self.assertEqual("", self.text("#min-conf-note"))
+        first = change()
+        self.click("#min-conf")
+        self.click("#run-min")
+        self.wait(lambda b: b.find_element(By.ID, "run-min").is_enabled()
+                  and b.find_element(By.ID, "min-conf-note").text != "", 120)
+        self.assertEqual("", self.errors())
+        self.assertEqual("Converged", self.text("#min-pill"))
+        note = self.text("#min-conf-note")
+        self.assertRegex(note, r"^Search among conformations: \d+ conformations of \d+ minim(um|a), "
+                               r"made by rotation around 3 bonds, were minimized\. ")
+        self.assertRegex(note, r"The lowest minimum is 3\.\d\d kJ/mol below the minimum next to "
+                               r"the structure that was given")
+        # The shortest distances, with the atoms as the table of charges names them
+        self.assertRegex(note, r"The shortest distance between two atoms without a bond or an angle "
+                               r"between them is \d\.\d\d Å between [CHO]\d+ and [CHO]\d+ "
+                               r"\(\d\.\d\d Å between [CHO]\d+ and [CHO]\d+ in the first minimum\); "
+                               r"without hydrogens \d\.\d\d Å between [CO]\d+ and [CO]\d+ "
+                               r"\(\d\.\d\d Å between [CO]\d+ and [CO]\d+ in the first minimum\)\.$")
+        self.assertAlmostEqual(first - 3.6, change(), delta=0.15)
+        self.shot("03b-minimize-conformations")
+        # Without the search again the note is gone
+        self.click("#min-conf")
+        self.click("#run-min")
+        self.wait(lambda b: b.find_element(By.ID, "run-min").is_enabled()
+                  and b.find_element(By.ID, "min-conf-note").text == "")
+        self.assertAlmostEqual(first, change(), delta=0.05)
+
+        # The normal modes of the lowest minimum
+        self.click('#tasks button[data-tab="modes"]')
+        self.assertTrue(shown("nma-conf-box"))
+        self.assertFalse(ticked("nma-conf"))
+        self.click("#nma-conf")
+        self.click("#run-nma")
+        self.wait(lambda b: b.find_element(By.ID, "run-nma").is_enabled()
+                  and b.find_element(By.ID, "nma-pill").text == "39 modes", 120)
+        self.assertEqual("", self.errors())
+        note = self.text("#nma-conf-note")
+        self.assertIn("made by rotation around 3 bonds", note)
+        self.assertRegex(note, r"The lowest minimum is 3\.\d\d kJ/mol below")
+        self.click("#nma-conf")
+        self.click("#run-nma")
+        self.wait(lambda b: b.find_element(By.ID, "run-nma").is_enabled()
+                  and b.find_element(By.ID, "nma-conf-note").text == "", 120)
+        self.assertEqual("39 modes", self.text("#nma-pill"))
+
+        # A simulation: the search comes with the thermochemistry, and is on
+        self.click('#tasks button[data-tab="simulate"]')
+        self.assertFalse(shown("sim-conf-field"))
+        self.click('#ensemble button[data-v="nvt"]')
+        if not ticked("sim-thermo-on"):
+            self.assertFalse(shown("sim-conf-field"))
+            self.click("#sim-thermo-on")
+        self.assertTrue(shown("sim-conf-field"))
+        self.assertTrue(ticked("sim-conf"))
+        for ident, value in (("nbeads", "1"), ("nsteps", "2000"), ("dt", "0.25")):
+            field = self.browser.find_element(By.ID, ident)
+            field.clear()
+            field.send_keys(value)
+        self.click("#run-sim")
+        self.wait(lambda b: b.find_element(By.ID, "run-sim").is_enabled()
+                  and b.find_element(By.ID, "simbar").get_attribute("style").find("100%") >= 0, 300)
+        self.assertEqual("", self.errors())
+        self.assertRegex(self.text("#sim-thermo-note"),
+                         r"A lower minimum was found, among the conformations or by a simulation: "
+                         r"the thermochemistry is that of a minimum \d+\.\d\d kJ/mol below the one "
+                         r"next to the structure that was given\.")
+        self.click("#sim-thermo-on")
+        self.assertFalse(shown("sim-conf-field"))
+        self.click('#ensemble button[data-v="nve"]')
+        self.assertFalse(shown("sim-conf-field"))
+        self.assertEqual("", self.errors())
+
+        # Water has nothing to turn
+        box = self.browser.find_element(By.ID, "smiles")
+        box.clear()
+        box.send_keys("O")
+        self.click("#load")
+        self.wait(lambda b: len(b.find_elements(By.CSS_SELECTOR, "#qtable tr.pick")) == 3)
+        self.click('#tasks button[data-tab="minimize"]')
+        self.assertEqual("", self.text("#min-conf-note"))
+        self.click("#min-conf")
+        self.click("#run-min")
+        self.wait(lambda b: b.find_element(By.ID, "run-min").is_enabled()
+                  and b.find_element(By.ID, "min-conf-note").text != "")
+        self.assertIn("There are no conformations to search", self.text("#min-conf-note"))
+        self.click("#min-conf")
+        self.assertEqual("", self.errors())
+
+    @unittest.skipUnless(os.path.isdir(TESTDATA), "ACT_TESTDATA is not set")
     def test_2b4_simulation_at_constant_temperature(self):
         """!
         @brief A simulation with beads: the thermochemistry of a compound next

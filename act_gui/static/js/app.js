@@ -39,7 +39,7 @@ const state = {
   widths: new Map(),    // the charge distributions of the force fields that were asked for, see the task ff_charges
   min: null,            // result of the minimization
   nma: null,            // result of the normal mode analysis
-  sim: { points: [], series: "EPOT", job: null, pdb: null, nsteps: 0, beads: false, thermo: false, sconf: false, hist: [], histSeries: "p" },  // beads, thermo: whether the program can simulate at constant temperature and compute the thermochemistry; sconf: whether it adds the entropy of the other conformations; hist: the distribution of the distance in a dimer
+  sim: { points: [], series: "EPOT", job: null, pdb: null, nsteps: 0, beads: false, thermo: false, sconf: false, nconf: false, hist: [], histSeries: "p" },  // beads, thermo: whether the program can simulate at constant temperature and compute the thermochemistry; sconf: whether it adds the entropy of the other conformations; nconf: whether it searches the lowest minimum among conformations; hist: the distribution of the distance in a dimer
   scan: { parts: [], points: [], job: null, running: null, picked: -1, pdb: null },  // the scan of a dimer: its compounds, points and the structure shown
   ui: { style: "ball", colour: "charge", labels: true, tab: "charges", focus: -1, ghost: true, mode: 0,
         reverse: false,     // reverse: wavenumbers from high to low in the spectrum
@@ -465,11 +465,11 @@ function resetResults() {
   state.min = null; state.nma = null; state.jobs = { nma: null, sim: null, openmm: null };
   pill("omm-pill", "");
   $("#ir-pdf").hidden = true; $("#ir-xvg").hidden = true; $("#e-pdf").hidden = true;
-  state.sim = { points: [], series: state.sim.series, job: null, pdb: null, nsteps: 0, beads: state.sim.beads, thermo: state.sim.thermo, sconf: state.sim.sconf, hist: [], histSeries: state.sim.histSeries };
+  state.sim = { points: [], series: state.sim.series, job: null, pdb: null, nsteps: 0, beads: state.sim.beads, thermo: state.sim.thermo, sconf: state.sim.sconf, nconf: state.sim.nconf, hist: [], histSeries: state.sim.histSeries };
   $("#sim-results").hidden = true; $("#e-spread").hidden = true; $("#e-distance").hidden = true;
   state.ui.focus = -1; state.ui.mode = 0;
   $("#rmsd").textContent = "–"; $("#dE").textContent = "–";
-  for (const id of ["etable", "modetable", "thermo", "thermo-note"]) document.getElementById(id).textContent = "";
+  for (const id of ["etable", "modetable", "thermo", "thermo-note", "min-conf-note", "nma-conf-note"]) document.getElementById(id).textContent = "";
   for (const id of ["irplot", "eplot"]) document.getElementById(id).textContent = "";
   for (const id of ["min-pill", "nma-pill"]) pill(id, "");
   $("#simbar").style.width = "0";
@@ -532,6 +532,64 @@ const TERMS = { BONDS: "Bonds", ANGLES: "Angles", LINEAR_ANGLES: "Linear angles"
   IMPROPER_DIHEDRALS: "Improper dihedrals", DISPERSION: "Dispersion", EXCHANGE: "Exchange", COULOMB: "Coulomb",
   INDUCTION: "Induction", POLARIZATION: "Polarization", VDW: "Van der Waals", EPOT: "Potential energy" };
 
+/**
+ * The name of a particle of the molecule, for an atom as in the table of charges.
+ * @param {number} k The place of the particle among the particles of the molecule, from zero.
+ * @returns {string} The element with the number of the atom, or the name of a shell or virtual site.
+ */
+function particleName(k) {
+  const at = state.mol.index.indexOf(k);
+  if (at >= 0) return state.mol.atoms[at].elem + (at + 1);
+  return (state.mol.particles[k] || {}).name || "a particle";
+}
+
+/**
+ * What the search for the lowest minimum among conformations did and found.
+ * @param {object|undefined} conf The object "conformations" of a result, not there without a search.
+ * @returns {string} Some sentences, empty without a search.
+ */
+function searchNote(conf) {
+  if (!conf) return "";
+  const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
+  let text;
+  if (!(conf.number > 0)) {
+    text = "There are no conformations to search: the compound has no bond to turn and no nitrogen to invert.";
+  } else {
+    const made = [];
+    if (conf.bonds > 0) made.push("rotation around " + many(conf.bonds, "bond", "bonds"));
+    if (conf.nitrogens > 0) made.push("inversion of " + many(conf.nitrogens, "nitrogen", "nitrogens"));
+    text = `Search among conformations: ${many(conf.minimized, "conformation", "conformations")} of ${many(conf.starts, "minimum", "minima")}, made by ${made.join(" and ")}, ${conf.minimized === 1 ? "was" : "were"} minimized. `;
+    text += conf.lower
+      ? `The lowest minimum is ${fmt(conf["Energy gain"].value, 2)} kJ/mol below the minimum next to the structure that was given: the results are those of the lowest minimum.`
+      : "None of them is lower than the minimum next to the structure that was given.";
+  }
+  // The shortest distance tells whether the compound is folded onto itself
+  const contact = (which, intro) => {
+    const now = conf[`Shortest contact ${which}lowest minimum`], first = conf[`Shortest contact ${which}first minimum`];
+    if (!now || !now.distance || !(now.distance.value > 0) || !Array.isArray(now.particles)) return "";
+    const said = c => `${(c.distance.value * NM).toFixed(2)} Å between ${particleName(c.particles[0])} and ${particleName(c.particles[1])}`;
+    const before = conf.lower && first && first.distance && first.distance.value > 0 && Array.isArray(first.particles)
+      ? ` (${said(first)} in the first minimum)` : "";
+    return `${intro} ${said(now)}${before}`;
+  };
+  const all = contact("", " The shortest distance between two atoms without a bond or an angle between them is");
+  if (all) {
+    const heavy = contact("without hydrogens ", "; without hydrogens");
+    text += all + heavy + ".";
+  }
+  return text;
+}
+
+/**
+ * The option of a task that asks for the search among conformations.
+ * @param {string} box The identifier of the element with the tick box, which is hidden if the program has no search.
+ * @param {string} tick The identifier of the tick box.
+ * @returns {object} The option, with the number of conformations left to the program, or nothing.
+ */
+function searchOption(box, tick) {
+  return !document.getElementById(box).hidden && document.getElementById(tick).checked ? { nconf: -1 } : {};
+}
+
 /** Minimize the energy and show the result. */
 async function minimize() {
   const button = $("#run-min");
@@ -539,7 +597,9 @@ async function minimize() {
   try {
     // Constrained bond lengths, or bond lengths and angles, if asked for
     const constrain = $("#min-constrain-box").hidden ? "no" : $("#min-constrain").value;
-    const job = await runJob("minimize", constrain === "no" ? {} : { constrain });
+    const search = searchOption("min-conf-box", "min-conf");
+    if ("nconf" in search) pill("min-pill", "Minimizing conformations…", "warn");
+    const job = await runJob("minimize", { ...(constrain === "no" ? {} : { constrain }), ...search });
     const r = job.result;
     state.min = r;
     pill("min-pill", r.converged ? "Converged" : "Not converged: " + r.status, r.converged ? "good" : "warn");
@@ -550,6 +610,8 @@ async function minimize() {
     $("#etable").innerHTML = `<tr><th>Term (kJ/mol)</th><th class="n">Before</th><th class="n">After</th><th class="n">Change</th></tr>` +
       rows.map(k => `<tr class="${k === "EPOT" ? "total" : ""}"><td>${TERMS[k]}</td><td class="n">${fmt(before[k].value)}</td>` +
         `<td class="n">${fmt(after[k].value)}</td><td class="n">${fmt(after[k].value - before[k].value)}</td></tr>`).join("");
+    // Newer versions of alexandria can look for the lowest minimum among conformations
+    $("#min-conf-note").textContent = searchNote(r.conformations);
     scene();
   } catch (e) {
     pill("min-pill", "Failed", "bad"); alertBox("The minimization failed. " + e.message);
@@ -639,6 +701,8 @@ function modesPanel() {
     const added = (thermo[key]["Standard entropy"] || {}).Conformation;
     $("#thermo-note").textContent = rotatableNote(thermo["Rotatable bonds"], added ? added.value : 0, "the standard entropy includes", 2);
   }
+  // Newer versions of alexandria can look for the lowest minimum among conformations
+  $("#nma-conf-note").textContent = searchNote(r.conformations);
 }
 
 /** Run the normal mode analysis and show the result. */
@@ -647,7 +711,9 @@ async function normalModes() {
   button.disabled = true; pill("nma-pill", "Running…", "warn"); alertBox("");
   try {
     // The program adds the entropy of the other conformations unless it is told not to
-    const job = await runJob("nma", !$("#nma-sconf-box").hidden && !$("#nma-sconf").checked ? { sconf: false } : {});
+    const search = searchOption("nma-conf-box", "nma-conf");
+    if ("nconf" in search) pill("nma-pill", "Minimizing conformations…", "warn");
+    const job = await runJob("nma", { ...(!$("#nma-sconf-box").hidden && !$("#nma-sconf").checked ? { sconf: false } : {}), ...search });
     state.nma = job.result;
     state.spectrum = parseXvg(await (await call(`/jobs/${job.id}/files/ir`)).text());
     state.jobs.nma = job.id; $("#ir-pdf").hidden = !session.pdf; $("#ir-xvg").hidden = false;
@@ -694,6 +760,7 @@ function simForm() {
   $("#rwall-field").hidden = $("#monomers-field").hidden = !nvt || parts < 2;
   $("#thermo-field").hidden = !nvt || parts !== 1 || !state.sim.thermo;
   $("#sconf-field").hidden = $("#thermo-field").hidden || !state.sim.sconf || !$("#sim-thermo-on").checked;
+  $("#sim-conf-field").hidden = $("#thermo-field").hidden || !state.sim.nconf || !$("#sim-thermo-on").checked;
   let note = "";
   if (nvt) {
     note = beads > 1
@@ -756,6 +823,11 @@ function simResults(result) {
     const rotatable = rotatableNote(tc["Rotatable bonds"], (tc["Conformational entropy"] || {}).value,
       "the standard entropy and the Gibbs energy, the harmonic ones and those of the simulation, include", 3);
     if (rotatable) text += " " + rotatable;
+    // Newer versions of alexandria look for the lowest minimum before the simulations
+    if (tc["Lower minima"] > 0 && tc["First minimum energy"] && tc["Minimum energy"])
+      text += ` A lower minimum was found, among the conformations or by a simulation: the thermochemistry is that of a minimum ${fmt(tc["First minimum energy"].value - tc["Minimum energy"].value, 2)} kJ/mol below the one next to the structure that was given.`;
+    if (tc["Lowest minimum"] === false)
+      text += " A simulation went below the minimum that the thermochemistry starts from: the entropy and the Gibbs energy need the lowest minimum and are not given.";
     const bead = tc["Bead correction"];
     if (bead) text += ` The simulation includes what harmonic oscillators lack with ${tc.Beads} beads: ${bead.Energy.value.toFixed(3)} kJ/mol in the energy and ${bead["Heat capacity"].value.toFixed(2)} J/mol K in the heat capacity. If that is much, use more beads.`;
     else if (tc.Beads === 1) text += " With one bead the simulation is classical, while the harmonic oscillators are quantum mechanical.";
@@ -801,6 +873,8 @@ async function simulate() {
     if (parts > 1 && $("#monomers").checked) options.monomers = true;
     if (parts === 1 && state.sim.thermo && $("#sim-thermo-on").checked) options.thermo = true;
     if (options.thermo && state.sim.sconf && !$("#sim-sconf").checked) options.sconf = false;
+    // The program looks for the lowest minimum among conformations unless it is told not to
+    if (options.thermo && state.sim.nconf && !$("#sim-conf").checked) options.nconf = 0;
   }
   const button = $("#run-sim"), stop = $("#stop-sim");
   button.disabled = true; stop.hidden = false; alertBox("");
@@ -1296,12 +1370,17 @@ async function start() {
       state.sim.thermo = state.sim.beads && sim.options.some(o => o.name === "thermo" && o.type);
       // Leaving out the entropy of the other conformations needs a program that adds it
       state.sim.sconf = state.sim.thermo && sim.options.some(o => o.name === "sconf" && o.type);
+      // The search for the lowest minimum among conformations needs a program that has it
+      const searches = task => !!task && task.options.some(o => o.name === "nconf" && o.type);
+      state.sim.nconf = state.sim.thermo && searches(sim);
       const nma = (listed.tasks || []).find(t => t.name === "nma");
       $("#nma-sconf-box").hidden = !(nma && nma.options.some(o => o.name === "sconf" && o.type));
+      $("#nma-conf-box").hidden = !searches(nma);
       simForm();
       // Constraints in the minimization need a program that has them
       const min = (listed.tasks || []).find(t => t.name === "minimize");
       $("#min-constrain-box").hidden = !(min && min.options.some(o => o.name === "constrain" && o.type));
+      $("#min-conf-box").hidden = !searches(min);
     }).catch(() => {});
     $('#ffsel option[value="default"]').textContent = told.default_forcefield;
     addLibrary($("#ffsel"), told.forcefields);
