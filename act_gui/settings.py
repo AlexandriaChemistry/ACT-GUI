@@ -105,9 +105,12 @@ class Settings:
                      "deltat": (1e-6, 0.01),
                      # A simulation at constant temperature, with beads
                      "nbeads": (0, 128), "tau": (0.001, 10), "equil": (0, 200000),
-                     "rwall": (0, 10), "kwall": (0, 1000000), "nquad": (0, 8)},
-        "minimize": {"maxiter": (1, 100000)},
-        "nma": {"maxiter": (1, 100000), "linewidth": (0.1, 500)},
+                     "rwall": (0, 10), "kwall": (0, 1000000), "nquad": (0, 8),
+                     # The conformations of each minimum in the search for the
+                     # lowest one: -1 for the number of the program, 0 for none
+                     "nconf": (-1, 1000)},
+        "minimize": {"maxiter": (1, 100000), "nconf": (-1, 1000)},
+        "nma": {"maxiter": (1, 100000), "linewidth": (0.1, 500), "nconf": (-1, 1000)},
         "geometry_ff": {"bfactor": (0.01, 1), "afactor": (0.01, 1), "factor": (0.01, 1)},
         "train": {"max_iter": (1, 100000), "max_generations": (1, 10000),
                   "temp": (1e-6, 1e6), "seed": (0, 2147483647),

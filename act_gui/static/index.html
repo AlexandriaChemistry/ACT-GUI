@@ -90,6 +90,7 @@
               title="Constrained bond lengths and angles get the reference values of the force field. An angle is constrained through the distance between its outer atoms.">
               <option value="no">No constraints</option><option value="bonds">Constrain bond lengths</option>
               <option value="angles">Constrain bond lengths and angles</option></select></div>
+            <label class="check" id="min-conf-box" hidden title="A minimization ends in the minimum next to the structure that was given, which need not be the lowest one. Conformations are made of the minimum by rotation around the single bonds outside rings, also those of hydroxyl and amine groups, and by inversion of amine nitrogens. Each is minimized, and the search goes on from a lower minimum until no conformation is lower. The conformations of rings are not searched. This takes seconds for a small compound and minutes for a long chain. The energies and the structure are then those of the lowest minimum that was found. The shortest distances between atoms are told as well: with a force field that lacks repulsion the lowest minimum is a structure that is folded onto itself."><input type="checkbox" id="min-conf"> Search the lowest minimum among conformations</label>
             <label class="check"><input type="checkbox" id="ghost" checked> Show original structure</label>
             <span class="spacer"></span><span class="pill" id="min-pill" hidden></span></div>
           <div class="stats">
@@ -97,12 +98,15 @@
             <div class="stat"><span class="lab">Change in potential energy</span><span class="v" id="dE">–</span></div>
           </div>
           <div class="xscroll"><table class="data" id="etable"></table></div>
+          <p class="muted fine" id="min-conf-note"></p>
         </div>
 
         <div class="body panel" id="tab-modes" hidden>
           <div class="row"><button class="btn primary" id="run-nma" type="button" disabled>Run normal mode analysis</button>
             <label class="check" id="nma-sconf-box" hidden title="The normal modes are those of one minimum of the energy. For the other conformations of a flexible compound the gas constant, 8.314 J/mol K, is added to the standard entropy for each rotatable bond: a single bond outside a ring between two atoms that both have other heavy atoms, not next to a triple bond, not the C–N bond of an amide and not the axis of a symmetric group such as CF3 or tert-butyl."><input type="checkbox" id="nma-sconf" checked> Add the entropy of the other conformations</label>
+            <label class="check" id="nma-conf-box" hidden title="The normal modes and the thermochemistry are those of one minimum of the energy: the one next to the structure that was given, which need not be the lowest one. Conformations are made of the minimum by rotation around the single bonds outside rings, also those of hydroxyl and amine groups, and by inversion of amine nitrogens. Each is minimized, and the search goes on from a lower minimum until no conformation is lower. The conformations of rings are not searched. This takes seconds for a small compound and minutes for a long chain. The analysis is then that of the lowest minimum that was found. The shortest distances between atoms are told as well: with a force field that lacks repulsion the lowest minimum is a structure that is folded onto itself."><input type="checkbox" id="nma-conf"> Search the lowest minimum among conformations</label>
             <span class="spacer"></span><span class="pill" id="nma-pill" hidden></span></div>
+          <p class="muted fine" id="nma-conf-note"></p>
           <div><div class="row"><h3>Infrared spectrum</h3><span class="spacer"></span>
               <button class="btn small toggle" id="ir-flip" type="button" aria-pressed="false" title="Draw the wavenumbers from high to low, as in measured spectra">Reverse axis</button>
               <button class="btn small" id="ir-xvg" type="button" hidden title="The spectrum as alexandria nma -ir writes it, for xmgrace or plotXVG">Save as xvg</button>
@@ -131,6 +135,7 @@
             <div class="field" id="monomers-field" hidden><span class="lab">Binding energy</span><label class="check"><input type="checkbox" id="monomers"> Simulate each compound alone as well</label></div>
             <div class="field" id="thermo-field" hidden><span class="lab">Thermochemistry</span><label class="check"><input type="checkbox" id="sim-thermo-on"> Energy, heat capacity, entropy and enthalpy of formation</label></div>
             <div class="field" id="sconf-field" hidden><span class="lab">Rotatable bonds</span><label class="check" title="A short simulation stays near one minimum of the energy. For the other conformations of a flexible compound the gas constant, 8.314 J/mol K, is added to the standard entropy for each rotatable bond: a single bond outside a ring between two atoms that both have other heavy atoms, not next to a triple bond, not the C–N bond of an amide and not the axis of a symmetric group such as CF3 or tert-butyl."><input type="checkbox" id="sim-sconf" checked> Add the entropy of the other conformations</label></div>
+            <div class="field" id="sim-conf-field" hidden><span class="lab">Lowest minimum</span><label class="check" title="The entropy is computed from the minimum of the compound, which has to be the lowest one that the simulations visit. Conformations are made of the minimum by rotation around the single bonds outside rings, also those of hydroxyl and amine groups, and by inversion of amine nitrogens. Each is minimized, and the search goes on from a lower minimum until no conformation is lower. The conformations of rings are not searched. This takes seconds for a small compound and minutes for a long chain. After that a classical simulation at 1000 K looks for lower minima as well; without the search among conformations only that simulation does."><input type="checkbox" id="sim-conf" checked> Search among conformations</label></div>
           </div>
           <p class="muted fine" id="sim-note"></p>
           <div class="progress" aria-hidden="true"><i id="simbar"></i></div>

@@ -169,6 +169,14 @@ BEAD_OPTIONS = ("nbeads", "tau", "equil", "rwall", "kwall", "monomers", "thermo"
 ## conformations, the gas constant for each rotatable bond. The program adds
 ## it unless it is told not to.
 CONFORMATION_OPTION = "sconf"
+## The option of the minimization, of the normal mode analysis and of the
+## thermochemistry of a simulation: the number of conformations that the
+## search for the lowest minimum of the energy makes of each minimum, by
+## rotation around bonds and inversion of amine nitrogens. -1 lets the
+## program choose the number, 0 is no search. Without the option the
+## minimization and the normal mode analysis do not search, and the
+## thermochemistry of a simulation does.
+SEARCH_OPTION = "nconf"
 
 ## The tasks by name
 TASKS: Dict[str, Task] = {task.name: task for task in (
@@ -182,14 +190,14 @@ TASKS: Dict[str, Task] = {task.name: task for task in (
     Task(name="minimize", command="minimize",
          title="Energy minimization",
          # With the bond lengths, or the bond lengths and angles, constrained
-         options=_CHARGE_OPTIONS + ("minalg", "maxiter", "toler", "constrain"),
+         options=_CHARGE_OPTIONS + ("minalg", "maxiter", "toler", "constrain", SEARCH_OPTION),
          fixed={"json": True},
          outputs={"c": "minimized.pdb"},
          downloads=("c", "g")),
     Task(name="nma", command="nma",
          title="Normal mode analysis",
          options=_CHARGE_OPTIONS + ("minalg", "maxiter", "toler", "linewidth",
-                                    CONFORMATION_OPTION),
+                                    CONFORMATION_OPTION, SEARCH_OPTION),
          fixed={"ir": True, "json": True},
          outputs={"c": "minimized.pdb"},
          downloads=("c", "ir", "g"),
@@ -198,7 +206,7 @@ TASKS: Dict[str, Task] = {task.name: task for task in (
          title="Molecular dynamics simulation",
          options=_CHARGE_OPTIONS + ("nsteps", "deltat", "temp", "nstener", "nstxout",
                                     "seed", "minimize", "constrain") + BEAD_OPTIONS
-         + (CONFORMATION_OPTION,),
+         + (CONFORMATION_OPTION, SEARCH_OPTION),
          # With the shells and the virtual sites in the trajectory and the
          # last structure, which the viewer of the page shows when asked
          fixed={"json": True, "ws": True},
@@ -353,6 +361,9 @@ def _bead_options(given: Dict[str, Any]) -> Dict[str, Any]:
     if CONFORMATION_OPTION in options and options.get("thermo") is not True:
         raise RequestError("The entropy of the conformations is part of the thermochemistry: "
                            "ask for the thermochemistry as well")
+    if SEARCH_OPTION in options and options.get("thermo") is not True:
+        raise RequestError("The search for the lowest minimum among conformations is part of the "
+                           "thermochemistry: ask for the thermochemistry as well")
     for name in ("monomers", "thermo", CONFORMATION_OPTION):
         if name in options and not isinstance(options[name], bool):
             raise RequestError("Option '%s' must be true or false" % name)
@@ -771,6 +782,9 @@ def build_request(task: Task, request: Mapping[str, Any], settings: Settings,
             if not low <= value <= high:
                 raise RequestError("Option '%s' must be between %g and %g" % (name, low, high))
         chosen[name] = value
+    if SEARCH_OPTION in chosen and not isinstance(chosen[SEARCH_OPTION], int):
+        raise RequestError("Option '%s', the number of conformations of each minimum, must be "
+                           "a whole number" % SEARCH_OPTION)
     if task.name == "ff_edit":
         chosen = _edit_options(chosen)
     elif task.name == "ff_shells":

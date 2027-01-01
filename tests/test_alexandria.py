@@ -116,8 +116,9 @@ class RealProgramTest(unittest.TestCase):
         """
         tasks = self.client.get("/api/tasks", headers=self.headers).json()["tasks"]
         # An older program does not have the option for the entropy of the
-        # other conformations: the page then does not offer it
-        newer = ("sconf",)
+        # other conformations, or the one for the search of the lowest
+        # minimum among conformations: the page then does not offer it
+        newer = ("sconf", "nconf")
         for task in tasks:
             for option in task["options"]:
                 if option["name"] in newer and "type" not in option:
@@ -229,6 +230,124 @@ class RealProgramTest(unittest.TestCase):
                                places=3)
         self.assertAlmostEqual(entropy["CC(=O)C", True], entropy["CC(=O)C", False], places=6)
 
+    def test_lowest_minimum_among_conformations(self):
+        """!
+        @brief The minimization and the normal mode analysis look for the
+        lowest minimum among conformations when asked to, and tell what
+        they found.
+        """
+        import act  # pylint: disable=import-outside-toplevel
+        if not act.program_info().find_command("minimize").has_option("nconf"):
+            self.skipTest("This alexandria program does not search conformations")
+
+        def check(search, molecule, natoms):
+            """What the search tells, whatever it found"""
+            self.assertEqual(search["lower"], search["Energy gain"]["value"] > 0)
+            self.assertAlmostEqual(search["Energy first minimum"]["value"]
+                                   - search["Energy lowest minimum"]["value"],
+                                   search["Energy gain"]["value"], places=3)
+            self.assertEqual("kJ/mol", search["Energy gain"]["unit"])
+            particles = molecule["particles"]
+            for hydrogens in ("", "without hydrogens "):
+                for which in ("first", "lowest"):
+                    contact = search["Shortest contact %s%s minimum" % (hydrogens, which)]
+                    self.assertEqual("nm", contact["distance"]["unit"])
+                    if natoms < 5:
+                        continue
+                    # Two atoms that are not bonded are further apart than a bond
+                    self.assertGreater(contact["distance"]["value"], 0.12)
+                    self.assertLess(contact["distance"]["value"], 1.0)
+                    first, second = contact["particles"]
+                    self.assertNotEqual(first, second)
+                    for k in (first, second):
+                        self.assertEqual("Atom", particles[k]["particletype"])
+                        if hydrogens:
+                            self.assertNotEqual("H", particles[k]["element"])
+
+        # 1-Butanol has three bonds to turn, with the hydroxyl group
+        energy = {}
+        for task in ("minimize", "nma"):
+            for number in (None, 0, -1, 12):
+                job = self.run_task({"task": task, "molecule": {"smiles": "CCCCO"},
+                                     "options": {} if number is None else {"nconf": number}})
+                self.assertEqual("finished", job["status"], job["error"])
+                result = job["result"]
+                if number in (None, 0):
+                    self.assertNotIn("conformations", result)
+                    if task == "minimize":
+                        energy[number] = result["Energies after"]["EPOT"]["value"]
+                    continue
+                search = result["conformations"]
+                self.assertEqual(3, search["bonds"])
+                self.assertEqual(0, search["nitrogens"])
+                self.assertEqual(45 if number == -1 else 12, search["number"])
+                self.assertGreaterEqual(search["minimized"], search["number"])
+                self.assertGreaterEqual(search["starts"], 1)
+                check(search, result["molecule"], 15)
+                if task == "minimize":
+                    self.assertAlmostEqual(search["Energy lowest minimum"]["value"],
+                                           result["Energies after"]["EPOT"]["value"], places=2)
+                    # Never above the minimum without a search
+                    self.assertLessEqual(result["Energies after"]["EPOT"]["value"],
+                                         energy[None] + 0.01)
+                else:
+                    self.assertEqual(39, len(result["modes"]))
+        self.assertAlmostEqual(energy[None], energy[0], places=3)
+        # Water has nothing to turn
+        job = self.run_task({"task": "minimize", "molecule": {"smiles": "O"},
+                             "options": {"nconf": -1}})
+        self.assertEqual("finished", job["status"], job["error"])
+        search = job["result"]["conformations"]
+        self.assertEqual([0, 0, 0, 0], [search[key] for key in ("bonds", "nitrogens", "number",
+                                                                "minimized")])
+        self.assertFalse(search["lower"])
+        check(search, job["result"]["molecule"], 3)
+
+    @unittest.skipUnless(os.path.isdir(TESTDATA), "ACT_TESTDATA is not set")
+    def test_lower_minimum_of_a_structure(self):
+        """!
+        @brief A structure of 1-butanol of which the minimum is not the
+        lowest one: the search finds a lower minimum, and the results are
+        those of that minimum.
+        """
+        import act  # pylint: disable=import-outside-toplevel
+        if not act.program_info().find_command("minimize").has_option("nconf"):
+            self.skipTest("This alexandria program does not search conformations")
+
+        def send(name, kind, content):
+            """Upload a file"""
+            answer = self.client.post("/api/uploads", params={"kind": kind, "name": name},
+                                      content=content, headers=self.headers)
+            self.assertEqual(200, answer.status_code, answer.text)
+            return answer.json()["id"]
+        data = Path(TESTDATA)
+        body = {"molecule": {"file": send("1-butanol.pdb", "molecule",
+                                          (data / "molecules" / "1-butanol.pdb").read_bytes())},
+                "forcefield": {"file": send("ACS-pg1.xml", "forcefield",
+                                            (data / "forcefields" / "ACS-pg1.xml").read_bytes())}}
+        first = self.run_task({"task": "minimize", **body})
+        self.assertEqual("finished", first["status"], first["error"])
+        lowest = self.run_task({"task": "minimize", "options": {"nconf": -1}, **body})
+        self.assertEqual("finished", lowest["status"], lowest["error"])
+        search = lowest["result"]["conformations"]
+        self.assertTrue(search["lower"])
+        # The tests of alexandria have 3.595 kJ/mol for this structure and force field
+        self.assertAlmostEqual(3.595, search["Energy gain"]["value"], delta=0.05)
+        before = first["result"]["Energies after"]["EPOT"]["value"]
+        after = lowest["result"]["Energies after"]["EPOT"]["value"]
+        self.assertAlmostEqual(search["Energy first minimum"]["value"], before, delta=0.01)
+        self.assertAlmostEqual(search["Energy lowest minimum"]["value"], after, delta=0.01)
+        self.assertAlmostEqual(search["Energy gain"]["value"], before - after, delta=0.02)
+        # The structure is that of the lowest minimum: further from the one that was given
+        self.assertGreater(lowest["result"]["rmsd"]["value"], first["result"]["rmsd"]["value"])
+        # The normal mode analysis is that of the same minimum
+        modes = self.run_task({"task": "nma", "options": {"nconf": -1}, **body})
+        self.assertEqual("finished", modes["status"], modes["error"])
+        self.assertAlmostEqual(search["Energy gain"]["value"],
+                               modes["result"]["conformations"]["Energy gain"]["value"],
+                               delta=0.05)
+        self.assertEqual(39, len(modes["result"]["modes"]))
+
     def test_simulation_with_progress(self):
         """!
         @brief A short simulation reports its progress and gives a trajectory.
@@ -299,6 +418,20 @@ class RealProgramTest(unittest.TestCase):
         thermo = job["result"]["Simulation with beads"]["Thermochemistry"]
         self.assertEqual(8, thermo["Beads"])
         self.assertEqual(2, thermo["Symmetry number"])
+        # A newer alexandria looks for the lowest minimum among conformations
+        # first, unless it is told not to: water has none, and no lower minimum
+        if act.program_info().find_command("simulate").has_option("nconf"):
+            for number in (0, -1):
+                other = self.run_task({"task": "simulate", "molecule": {"smiles": "O"},
+                                       "options": {"nsteps": 400, "nstener": 200, "nstxout": 400,
+                                                   "temp": 300, "deltat": 0.00025, "seed": 7,
+                                                   "nbeads": 1, "thermo": True, "nquad": 0,
+                                                   "nconf": number}})
+                self.assertEqual("finished", other["status"], other["error"])
+                found = other["result"]["Simulation with beads"]["Thermochemistry"]
+                self.assertEqual(0, found["Lower minima"])
+                self.assertIs(True, found["Lowest minimum"])
+                self.assertNotIn("First minimum energy", found)
         # A newer alexandria counts the rotatable bonds: water has none
         if "Rotatable bonds" in thermo:
             self.assertEqual(0, thermo["Rotatable bonds"])

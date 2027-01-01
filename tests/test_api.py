@@ -55,14 +55,17 @@ def fake_program_info():
               option("minalg", "enum", "LBFGS", ("LBFGS", "Newton", "Steep")),
               option("toler", "real", 1e-6)]
     known = {
-        "minimize": common + [option("constrain", "enum", "no", ("no", "bonds", "angles"))],
-        "nma": common + [option("linewidth", "real", 24), option("sconf", "bool", True)],
+        "minimize": common + [option("constrain", "enum", "no", ("no", "bonds", "angles")),
+                              option("nconf", "int", 0)],
+        "nma": common + [option("linewidth", "real", 24), option("sconf", "bool", True),
+                         option("nconf", "int", 0)],
         "gentop": [option("qalg", "string")],
         "simulate": [option("qalg", "string"), option("nsteps", "int", 0),
                      option("temp", "real", 0), option("nbeads", "int", 0),
                      option("rwall", "real", 0), option("monomers", "bool", False),
                      option("thermo", "bool", False), option("nquad", "int", 4),
-                     option("sconf", "bool", True), written("hist", "distance.xvg")],
+                     option("sconf", "bool", True), option("nconf", "int", -1),
+                     written("hist", "distance.xvg")],
         "train_ff": [written("g", "train_ff.log"), written("sensout", "sensitivity.json"),
                      written("gpout", "genepool.csv"), written("o", "ff_train.xml")],
     }
@@ -442,6 +445,77 @@ class ApiTest(unittest.TestCase):
         for name in ("nma", "simulate"):
             option = [o for o in tasks[name]["options"] if o["name"] == "sconf"]
             self.assertEqual("bool", option[0]["type"], name)
+
+    def test_lowest_minimum_among_conformations(self):
+        """!
+        @brief The minimization, the normal mode analysis and the
+        thermochemistry of a simulation take the number of conformations
+        of the search for the lowest minimum: -1 for the number of the
+        program, 0 for no search.
+        """
+        butanol = {"smiles": "CCCCO"}
+        # Without the option the program does what it does by itself
+        for task in ("minimize", "nma"):
+            answer = self.client.post("/api/jobs", headers=self.headers,
+                                      json={"task": task, "molecule": butanol})
+            self.assertEqual(200, answer.status_code, answer.text)
+            self.wait(answer.json()["id"])
+            self.assertNotIn("nconf", self.run.calls[-1]["options"])
+            for number in (-1, 0, 12, 1000):
+                answer = self.client.post("/api/jobs", headers=self.headers, json={
+                    "task": task, "molecule": butanol, "options": {"nconf": number}})
+                self.assertEqual(200, answer.status_code, answer.text)
+                self.wait(answer.json()["id"])
+                self.assertEqual(task, self.run.calls[-1]["command"])
+                self.assertEqual(number, self.run.calls[-1]["options"]["nconf"])
+        # With constraints as well
+        answer = self.client.post("/api/jobs", headers=self.headers, json={
+            "task": "minimize", "molecule": butanol,
+            "options": {"nconf": -1, "constrain": "bonds"}})
+        self.assertEqual(200, answer.status_code, answer.text)
+        self.wait(answer.json()["id"])
+        self.assertEqual("bonds", self.run.calls[-1]["options"]["constrain"])
+        self.assertEqual(-1, self.run.calls[-1]["options"]["nconf"])
+        # In a simulation the search belongs to the thermochemistry
+        for number in (0, -1, 30):
+            answer = self.client.post("/api/jobs", headers=self.headers, json={
+                "task": "simulate", "molecule": butanol,
+                "options": {"nsteps": 100, "temp": 300, "nbeads": 1, "thermo": True,
+                            "nconf": number}})
+            self.assertEqual(200, answer.status_code, answer.text)
+            self.wait(answer.json()["id"])
+            self.assertEqual(number, self.run.calls[-1]["options"]["nconf"])
+        tasks = {t["name"]: t for t in self.client.get("/api/tasks",
+                                                       headers=self.headers).json()["tasks"]}
+        for name in ("minimize", "nma", "simulate"):
+            option = [o for o in tasks[name]["options"] if o["name"] == "nconf"]
+            self.assertEqual("int", option[0]["type"], name)
+        # The scan of a dimer minimizes as well, without a search
+        self.assertFalse([o for o in tasks["dimer_scan"]["options"] if o["name"] == "nconf"])
+        # What is refused, with the reason
+        refused = (
+            ({"task": "minimize", "molecule": butanol, "options": {"nconf": -2}}, "between"),
+            ({"task": "minimize", "molecule": butanol, "options": {"nconf": 1001}}, "between"),
+            ({"task": "minimize", "molecule": butanol, "options": {"nconf": 2.5}},
+             "whole number"),
+            ({"task": "nma", "molecule": butanol, "options": {"nconf": True}}, "number"),
+            ({"task": "nma", "molecule": butanol, "options": {"nconf": "all"}}, "number"),
+            ({"task": "simulate", "molecule": butanol,
+              "options": {"nsteps": 100, "temp": 300, "nbeads": 1, "nconf": 0}},
+             "part of the thermochemistry"),
+            ({"task": "simulate", "molecule": butanol,
+              "options": {"nsteps": 100, "temp": 300, "nconf": -1}},
+             "part of the thermochemistry"),
+            ({"task": "simulate", "molecule": butanol,
+              "options": {"nsteps": 100, "temp": 300, "nbeads": 1, "thermo": True,
+                          "nconf": 1.5}}, "whole number"),
+        )
+        calls = len(self.run.calls)
+        for body, reason in refused:
+            answer = self.client.post("/api/jobs", headers=self.headers, json=body)
+            self.assertEqual(400, answer.status_code, body)
+            self.assertIn(reason, answer.json()["detail"], body)
+        self.assertEqual(calls, len(self.run.calls))
 
     def test_requests_that_are_refused(self):
         """!
