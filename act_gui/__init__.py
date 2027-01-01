@@ -17,4 +17,4 @@ server for several users.
 """
 
 ## The version of the interface
-__version__ = "1.96"
+__version__ = "1.98"
